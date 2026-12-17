@@ -7,7 +7,9 @@ class NotesBlock : public Block {
 public:
     explicit NotesBlock(Host& h) : Block(h) { load(); }
     ~NotesBlock() override { stop(); }
-    const wchar_t* page() override { return L"заметки"; }
+    const wchar_t* page() override { return L"карман"; }
+    bool first() override { return true; }
+    bool section() override { return true; }
     void pageClosed() override { gone_ = {}; first_ = 0; copied_ = 0; error_ = false; }
 
     // Сочетание живёт, только пока остров не спит: в играх клавиши остаются игре.
@@ -31,7 +33,7 @@ public:
         wnd_ = nullptr;
     }
 
-    float panelHeight() override { return kHead + kField + (items_.empty() ? 26.f : std::min(items_.size(), kShown) * kRow + (items_.size() > kShown ? 12.f : 0.f)); }
+    float panelHeight() override { return kHead + kField + (items_.empty() ? 26.f : std::min(items_.size(), kShown) * kRow); }
     void layout(Rect r) override {
         first_ = items_.size() > kShown ? std::min(first_, items_.size() - kShown) : 0;
         const size_t n = std::min(items_.size(), kShown);
@@ -79,8 +81,7 @@ public:
             if (!done) g.icon(Icon::Cross, r.right - 8, y + kRow / 2, 15, fade(theme::text, a * any * (.4f + .6f * del)));
             g.text(it.text, {r.left, y, r.right - std::max(w, 24.f) - 10, y + kRow - 1}, 12.5f, fade(theme::text, a * .92f));
         }
-        if (items_.size() > kShown)
-            g.text(L"колесо мыши: остальные", {r.left, r.bottom - 12, r.right, r.bottom + 1}, 9.5f, fade(theme::faint, a), Align::Center, theme::mono);
+        drawScroll(g, {r.left, top + 4, r.right, top + kShown * kRow - 4}, first_, kShown, items_.size(), a);
     }
     bool wheel(int d) override {
         if (items_.size() <= kShown) return false;
@@ -95,7 +96,7 @@ public:
 private:
     struct Note { long long at = 0; std::wstring text; };
     static constexpr float kHead = 32, kField = 36, kRow = 28;
-    static constexpr size_t kShown = 8;
+    static constexpr size_t kShown = 3;
     HWND wnd_{};
     std::vector<Note> items_;
     Note gone_;                 // последняя удалённая, пока вкладка открыта
@@ -171,7 +172,7 @@ private:
         host.relayout();
     }
     void copy(size_t i) {
-        if (i >= items_.size() || !OpenClipboard(nullptr)) return;
+        if (i >= items_.size() || !OpenClipboard(wnd_)) return;
         const size_t bytes = (items_[i].text.size() + 1) * sizeof(wchar_t);
         EmptyClipboard();
         HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, bytes);

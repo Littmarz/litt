@@ -90,15 +90,17 @@ public:
     }
 
     // ---- свёрнутый вид ----
+    int chipRank() override { return chipVisible() ? 2 : 0; }
     float chipWidth(Side s) override {
         if (!chipVisible()) return 0;
-        return s == Side::Left ? 26.f : s == Side::Right ? 26.f : 0.f;
+        return s != Side::Center ? 26.f : cur_.title.empty() ? 8.f : std::min(host.gfx().textWidth(cur_.title, 12.f), 150.f) + 14;
     }
     void drawChip(Side s, Rect r, float a) override {
         auto& g = host.gfx();
         const float cy = (r.top + r.bottom) / 2;
         a *= m_.playing ? 1.f : .55f;
         if (s == Side::Left) { cover(cur_, rectWH(r.left, cy - 11, 22, 22), 7, a); return; }
+        if (s == Side::Center) { g.text(cur_.title, {r.left + 4, r.top, r.right - 4, r.bottom}, 12, fade(theme::text, a * .92f)); return; }
         barsRect_ = {r.right - 22, r.top + 5, r.right + 1, r.bottom - 5};
         for (int i = 0; i < 4; ++i) {
             const float still[4] = {.35f, .75f, .5f, .25f}, h = 3 + 12 * (!m_.playing ? 0.f : host.quiet() ? still[i] : bar_[i]), x = r.right - 20 + i * 5.f;
@@ -119,7 +121,7 @@ public:
             const double p = m_.now();  // ровно к смене секунды на счётчике
             return (UINT)((1 - (p - std::floor(p))) * 1000 / m_.rate) + 10;
         }
-        if (m_.playing) return host.cfg().bars && !host.quiet() ? 70u : 0u;
+        if (m_.playing) return host.cfg().bars && !host.quiet() && host.onChip(this) ? 70u : 0u;
         const ULONGLONG idle = GetTickCount64() - paused_;
         return idle < kHideAfter ? (UINT)(kHideAfter - idle) + 20 : 0;
     }
@@ -130,6 +132,7 @@ public:
             host.invalidate({z.left - 42, z.top, z.right + 42, z.bottom});
             return;
         }
+        if (!host.onChip(this)) return;
         // Полоски идут от настоящего звука. Масштаб подстраивается, чтобы жили и при тихой музыке.
         const float raw = audio_.peak();
         top_ = std::max({raw, top_ * .985f, .0004f});

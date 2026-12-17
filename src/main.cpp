@@ -10,6 +10,7 @@ std::map<std::wstring, BlockFactory>& blockRegistry() { static std::map<std::wst
 
 namespace {
 constexpr float kPanelW = 384, kPadX = 16, kPadY = 12, kGap = 4, kPillH = 32, kTabsH = 26;
+constexpr float kPageH = 320, kSplit = 10;                          // потолок высоты вкладки и черта между разделами
 constexpr float kCanvasW = 480, kMargin = 26;                       // поле холста под тень и отскок
 constexpr UINT WM_POST = WM_APP + 1, WM_TRAY = WM_APP + 2, WM_BAR = WM_APP + 3, WM_SHOWUP = WM_APP + 4,
                WM_PIN = WM_APP + 5;                                // для проверок: держать раскрытым без мыши
@@ -17,6 +18,9 @@ enum { T_TICK = 1, T_OPEN, T_CLOSE, T_TOAST, T_CHECK1, T_CHECK2, T_CHECK3 };
 enum : unsigned { S_FULLSCREEN = 1, S_HIDDEN = 2, S_DISPLAY = 4, S_LOCKED = 8 };
 const wchar_t* kClass = L"LittView";
 const wchar_t* kPadClass = L"LittPad";
+// Вкладок не больше трёх: новое ищет место в этих или обходится без вкладки.
+struct Tab { const wchar_t *key, *page, *title; };
+const Tab kTabs[] = {{L"player", L"плеер", L"Плеер"}, {L"study", L"учёба", L"Учёба"}, {L"pocket", L"карман", L"Карман"}};
 }
 
 class App : public Host {
@@ -60,6 +64,19 @@ public:
         const float cy = (r.top + r.bottom) / 2;
         gfx_.fill({r.left + w + 1, cy - size * .65f, r.left + w + 2.5f, cy + size * .65f}, .7f, fade(theme::accent, a));
     }
+    float room(Block* me) override {
+        float h = kPageH;
+        bool first = true;
+        for (auto& b : blocks_) {
+            if (!*b->page() || !visible(*b)) continue;
+            if (b->section() && !first) h -= kSplit;
+            const float own = b.get() == me ? 0.f : b->panelHeight();
+            if (own > 0) h -= own + kGap;
+            first = false;
+        }
+        return h;
+    }
+    bool onChip(Block* b) override { return chip_ == b; }
     void animate() override { moving_ = true; }
     void invalidate(Rect r) override {
         if (!part_) { dirty_ = r; part_ = true; return; }
@@ -108,6 +125,7 @@ private:
     UINT closeDelay_ = 320;
     HWND full_ = nullptr;               // полноэкранное окно на мониторе острова
     bool video_ = false, asking_ = false;
+    Block* chip_ = nullptr;             // кого показывает свёрнутый вид
     Block* typer_ = nullptr;            // кто сейчас принимает текст
     bool parked_ = false;               // остров закрыли посреди ввода: текст лежит и ждёт
     bool focus_ = false;                // клавиатура сейчас у острова
@@ -173,15 +191,23 @@ private:
     static float radius(float h) { return std::min(h / 2, 26.f); }
 
     bool onPage(Block& b) const { return !*b.page() || (page_ < pages_.size() && pages_[page_] == b.page()); }
+    bool visible(Block& b) const {      // блок попросил остаться на вкладке один
+        if (!onPage(b)) return false;
+        if (*b.page() && !b.solo()) for (auto& o : blocks_) if (o->solo() && onPage(*o)) return false;
+        return true;
+    }
     // Обходит видимые блоки сверху вниз: общие, полоса вкладок, блоки вкладки. Возвращает нижний край.
     template <class F> float eachPanel(F f) {
         const float x = (kCanvasW - kPanelW) / 2 + kPadX, w = kPanelW - kPadX * 2;
         float y = cfg_.top + kPadY;
         for (int common = 1; common >= 0; --common) {
+            bool first = true;
             for (auto& b : blocks_) {
-                if (!onPage(*b) || !*b->page() != !!common) continue;
+                if (!visible(*b) || !*b->page() != !!common) continue;
                 const float h = b->panelHeight();
                 if (h <= 0) continue;
+                if (b->section() && !first) y += kSplit;
+                first = false;
                 f(*b, rectWH(x, y, w, h));
                 y += h + kGap;
             }
@@ -256,8 +282,11 @@ private:
         panelH_ = eachPanel([](Block& b, Rect r) { b.layout(r); }) + kPadY - cfg_.top;
         // Панель стала выше холста (добавили блок) - холст подрастает.
         if (const float need = cfg_.top + panelH_ + kMargin; need > canvasH_) { canvasH_ = need; place(); rebuildGfx(); }
+        chip_ = nullptr;
+        for (auto& b : blocks_) if (b->chipRank() > (chip_ ? chip_->chipRank() : 0)) chip_ = b.get();
         float cw = 20;
-        for (auto& b : blocks_) for (Side s : {Side::Left, Side::Center, Side::Right}) cw += b->chipWidth(s);
+        if (chip_) for (Side s : {Side::Left, Side::Center, Side::Right}) cw += chip_->chipWidth(s);
+        cw = std::max(cw, 48.f);
         const float tw = open_ ? kPanelW : toastOn_ ? toastW_ : cw, th = open_ ? panelH_ : kPillH;
         if (open_ && th < h_.target - 1 && tracking_) closeDelay_ = 2500;  // панель сжалась под курсором: не торопимся закрывать
         if (tw != w_.target || th != h_.target) { w_.target = tw; h_.target = th; movePad(); }
@@ -286,10 +315,14 @@ private:
         const float k = .94f + .06f * o_, cx = kCanvasW / 2;
         const auto base = D2D1::Matrix3x2F::Scale(k, k, {cx, (float)cfg_.top}) * D2D1::Matrix3x2F::Translation(0, (1 - o_) * -6 + y_.v);
         const float pt = smooth(pageT_);
+        bool first = true;
         eachPanel([&](Block& b, Rect r) {
             const bool common = !*b.page();
             gfx_.dc()->SetTransform(common ? base : D2D1::Matrix3x2F::Translation(pageDir_ * 16 * (1 - pt), 0) * base);
             b.drawPanel(r, common ? a : a * pt);
+            if (common) return;
+            if (b.section() && !first) gfx_.fill({r.left, r.top - 8, r.right, r.top - 7}, 0, ColorF(1, 1, 1, .07f * a * pt));
+            first = false;
         });
         gfx_.dc()->SetTransform(base);
         if (pages_.size() > 1) {
@@ -305,17 +338,12 @@ private:
         gfx_.dc()->SetTransform(D2D1::Matrix3x2F::Identity());
     }
     void drawChips(Rect line, float a) {
-        float lw = 0, cw = 0, rw = 0;
-        for (auto& b : blocks_) { lw += b->chipWidth(Side::Left); cw += b->chipWidth(Side::Center); rw += b->chipWidth(Side::Right); }
-        float lx = line.left + 8, rx = line.right - 8 - rw, mx = (lx + lw + rx) / 2 - cw / 2;
-        for (auto& b : blocks_)
-            for (Side s : {Side::Left, Side::Center, Side::Right}) {
-                const float w = b->chipWidth(s);
-                if (w <= 0) continue;
-                float& x = s == Side::Left ? lx : s == Side::Center ? mx : rx;
-                b->drawChip(s, {x, line.top, x + w, line.bottom}, a);
-                x += w;
-            }
+        if (!chip_) return;
+        const float lw = chip_->chipWidth(Side::Left), cw = chip_->chipWidth(Side::Center), rw = chip_->chipWidth(Side::Right);
+        const float lx = line.left + 8, rx = line.right - 8 - rw, mx = (lx + lw + rx) / 2 - cw / 2;
+        if (lw > 0) chip_->drawChip(Side::Left, {lx, line.top, lx + lw, line.bottom}, a);
+        if (cw > 0) chip_->drawChip(Side::Center, {mx, line.top, mx + cw, line.bottom}, a);
+        if (rw > 0) chip_->drawChip(Side::Right, {rx, line.top, rx + rw, line.bottom}, a);
     }
     void draw(const Rect* part = nullptr) {
         if (!gfx_.begin(scale_, part)) return;
@@ -413,7 +441,7 @@ private:
     }
     void wake() {
         pickMonitor();
-        canvasH_ = cfg_.top + 390.f + kMargin;
+        canvasH_ = cfg_.top + 404.f + kMargin;
         place();
         rebuildGfx();
         for (auto& b : blocks_) b->start();
@@ -464,9 +492,14 @@ private:
         SetTimer(view_, T_CHECK2, 2000, nullptr);
         SetTimer(view_, T_CHECK3, 8000, nullptr);  // видео часто запускают уже после входа в полный экран
     }
+    bool tabOff(const std::wstring& page) const {
+        for (auto& t : kTabs) if (page == t.page) return std::find(cfg_.tabs.begin(), cfg_.tabs.end(), t.key) == cfg_.tabs.end();
+        return false;
+    }
     void buildBlocks() {
         for (auto& b : blocks_) b->stop();
         stash();
+        chip_ = nullptr;
         blocks_.clear();
         { std::lock_guard g(qm_); queue_.clear(); }
         drag_ = nullptr;
@@ -474,9 +507,11 @@ private:
             if (std::find(cfg_.blocks.begin(), cfg_.blocks.begin() + i, cfg_.blocks[i]) != cfg_.blocks.begin() + i) cfg_.blocks.erase(cfg_.blocks.begin() + i);
         for (auto& n : cfg_.blocks)
             if (auto it = blockRegistry().find(n); it != blockRegistry().end()) blocks_.push_back(it->second(*this));
+        std::erase_if(blocks_, [&](auto& b) { return tabOff(b->page()); });
+        std::stable_partition(blocks_.begin(), blocks_.end(), [](auto& b) { return b->first(); });
         pages_.clear();
-        for (auto& b : blocks_)
-            if (*b->page() && std::find(pages_.begin(), pages_.end(), b->page()) == pages_.end()) pages_.push_back(b->page());
+        for (auto& n : cfg_.blocks)          // порядок вкладок - как в blocks=
+            for (auto& b : blocks_) if (*b->page() && b->name == n && std::find(pages_.begin(), pages_.end(), b->page()) == pages_.end()) pages_.push_back(b->page());
         page_ = 0; tabX_ = 0;
         tabs_.assign(pages_.size(), {});
         for (size_t i = 0; i < tabs_.size(); ++i) tabs_[i].click = [this, i] { setPage(i); };
@@ -524,7 +559,7 @@ private:
         if (!open_) return nullptr;
         for (auto& z : tabs_) if (tabs_.size() > 1 && contains(z.r, p.x, p.y)) return &z;
         for (auto& b : blocks_) {
-            if (!onPage(*b) || b->panelHeight() <= 0) continue;
+            if (!visible(*b) || b->panelHeight() <= 0) continue;
             for (auto& z : b->zones) if (z.on && contains(z.r, p.x, p.y)) return &z;
         }
         return nullptr;
@@ -590,7 +625,13 @@ private:
             if (drag_) { auto* z = drag_; clearMouse(); z->drag(frac(*z, z->r.left), false); animate(); }
             return 0;
         case WM_MOUSEWHEEL:
-            if (open_) for (auto& b : blocks_) if (onPage(*b) && b->wheel(GET_WHEEL_DELTA_WPARAM(wp))) return 0;
+            if (open_) {                         // сначала список под курсором, потом остальные на вкладке
+                const float my = (GET_Y_LPARAM(lp) - py_) / scale_;
+                Block* under = nullptr;
+                eachPanel([&](Block& b, Rect r) { if (my >= r.top && my < r.bottom) under = &b; });
+                if (under && under->wheel(GET_WHEEL_DELTA_WPARAM(wp))) return 0;
+                for (auto& b : blocks_) if (b.get() != under && visible(*b) && b->wheel(GET_WHEEL_DELTA_WPARAM(wp))) return 0;
+            }
             for (auto& b : blocks_) if ((!open_ || !onPage(*b)) && std::wstring(b->page()) == L"плеер" && b->wheel(GET_WHEEL_DELTA_WPARAM(wp))) break;
             return 0;
         case WM_CHAR:
@@ -635,8 +676,8 @@ private:
     void showMenu() {
         if (menu_) return;
         menu_ = true;
-        enum { HOVER = 1, BARS, FULLSCR, VIDEO, ONLYYA, CLIPS, HIDE, AUTORUN, EDIT, RELOAD, QUIT, SCALE = 100, MON = 300 };
-        HMENU m = CreatePopupMenu(), sz = CreatePopupMenu(), mn = CreatePopupMenu();
+        enum { HOVER = 1, BARS, FULLSCR, VIDEO, ONLYYA, CLIPS, HIDE, AUTORUN, EDIT, RELOAD, QUIT, TABS = 50, SCALE = 100, MON = 300 };
+        HMENU m = CreatePopupMenu(), sz = CreatePopupMenu(), mn = CreatePopupMenu(), tb = CreatePopupMenu();
         auto add = [](HMENU h, int id, const std::wstring& t, bool on = false) { AppendMenuW(h, MF_STRING | (on ? MF_CHECKED : 0), id, t.c_str()); };
         for (int s : {85, 100, 115, 130, 150}) add(sz, SCALE + s - 85, std::to_wstring(s) + L"%", cfg_.scale == s);
         std::vector<std::wstring> mons{L""};
@@ -659,6 +700,8 @@ private:
         add(m, CLIPS, L"Помнить скопированное", cfg_.clips);
         add(m, FULLSCR, L"Прятаться в полном экране", cfg_.hideFullscreen);
         add(m, VIDEO, L"Оставаться поверх видео", cfg_.overVideo);
+        for (int i = 0; i < (int)ARRAYSIZE(kTabs); ++i) add(tb, TABS + i, kTabs[i].title, !tabOff(kTabs[i].page));
+        AppendMenuW(m, MF_POPUP, (UINT_PTR)tb, L"Вкладки");
         AppendMenuW(m, MF_POPUP, (UINT_PTR)sz, L"Размер");
         AppendMenuW(m, MF_POPUP, (UINT_PTR)mn, L"Монитор");
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
@@ -688,6 +731,7 @@ private:
         else if (id == QUIT) { DestroyWindow(view_); return; }
         else if (id >= MON) cfg_.monitor = mons[id - MON];
         else if (id >= SCALE) cfg_.scale = id - SCALE + 85;
+        else if (id >= TABS) { const std::wstring k = kTabs[id - TABS].key; if (!std::erase(cfg_.tabs, k)) cfg_.tabs.push_back(k); }
         else save = false;
         if (save) { cfg_.save(); reload(); }
     }

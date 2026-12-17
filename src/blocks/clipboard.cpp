@@ -24,8 +24,9 @@ class ClipboardBlock : public Block {
 public:
     explicit ClipboardBlock(Host& h) : Block(h) { if (!h.cfg().clips) items.clear(); }
     ~ClipboardBlock() override { stop(); }
-    const wchar_t* page() override { return L"буфер"; }
-    void pageClosed() override { copied_ = 0; }
+    const wchar_t* page() override { return L"карман"; }
+    bool section() override { return true; }
+    void pageClosed() override { copied_ = 0; first_ = 0; }
 
     void start() override {
         if (!host.cfg().clips || wnd_) return;
@@ -48,18 +49,20 @@ public:
         wnd_ = nullptr;
     }
 
-    float panelHeight() override { return kHead + (items.empty() ? 44.f : items.size() * kRow); }
+    float panelHeight() override { return kHead + (items.empty() ? 22.f : shown() * kRow); }
     void layout(Rect r) override {
-        zones.resize(1 + items.size() * 2);
+        const size_t n = shown();
+        first_ = std::min(first_, items.size() - n);
+        zones.resize(1 + n * 2);
         zones[0].r = rectWH(r.right - 76, r.top, 76, 26);
         zones[0].on = !items.empty();
-        zones[0].click = [this] { items.clear(); items.shrink_to_fit(); copied_ = 0; host.relayout(); };
-        for (size_t i = 0; i < items.size(); ++i) {
+        zones[0].click = [this] { items.clear(); items.shrink_to_fit(); copied_ = 0; first_ = 0; host.relayout(); };
+        for (size_t i = 0; i < n; ++i) {
             const float y = r.top + kHead + i * kRow;
             zones[1 + i * 2].r = {r.left - 8, y, r.right - 24, y + kRow};
-            zones[1 + i * 2].click = [this, i] { take(i); };
+            zones[1 + i * 2].click = [this, k = first_ + i] { take(k); };
             zones[2 + i * 2].r = {r.right - 24, y, r.right + 8, y + kRow};
-            zones[2 + i * 2].click = [this, i] { if (i < items.size()) items.erase(items.begin() + i); copied_ = 0; host.relayout(); };
+            zones[2 + i * 2].click = [this, k = first_ + i] { if (k < items.size()) items.erase(items.begin() + k); copied_ = 0; host.relayout(); };
         }
     }
     void drawPanel(Rect r, float a) override {
@@ -67,16 +70,14 @@ public:
         g.text(L"Скопированное", {r.left, r.top, r.right - 80, r.top + 26}, 14, fade(theme::text, a), Align::Left, theme::ui, 600);
         if (items.empty()) {
             const bool on = host.cfg().clips;
-            g.text(on ? L"Здесь появится то, что ты скопируешь." : L"История выключена.", rectWH(r.left, r.top + kHead, width(r), 20), 12, fade(theme::dim, a));
-            g.text(on ? L"Клик по строке вернёт её в буфер." : L"Включить: правый клик, «Помнить скопированное».", rectWH(r.left, r.top + kHead + 20, width(r), 20), 12, fade(theme::dim, a));
+            g.text(on ? L"Здесь появится то, что ты скопируешь." : L"Выключено: правый клик, «Помнить скопированное».", rectWH(r.left, r.top + kHead, width(r), 20), 12, fade(theme::dim, a));
             return;
         }
-        if (zones.size() < 1 + items.size() * 2) return;
         g.text(L"очистить", zones[0].r, 11, fade(theme::accent, a * (.8f + .2f * zones[0].hover)), Align::Right, theme::mono);
-        for (size_t i = 0; i < items.size(); ++i) {
-            const auto& it = items[i];
+        for (size_t i = 0; 2 + i * 2 < zones.size() && first_ + i < items.size(); ++i) {
+            const auto& it = items[first_ + i];
             const float y = r.top + kHead + i * kRow, row = zones[1 + i * 2].hover, del = zones[2 + i * 2].hover, any = std::max(row, del);
-            const bool done = copied_ && !i;
+            const bool done = copied_ && !(first_ + i);
             g.fill({r.left - 8, y, r.right + 8, y + kRow - 1}, 8, fade(ColorF(1, 1, 1, .07f), a * any));
             const std::wstring side = done ? L"в буфере" : it.time;
             const float w = g.textWidth(side, 10.5f, theme::mono);
@@ -84,12 +85,26 @@ public:
             if (!done) g.icon(Icon::Cross, r.right - 8, y + kRow / 2, 15, fade(theme::text, a * any * (.4f + .6f * del)));
             g.text(it.title, {r.left, y, r.right - std::max(w, 24.f) - 10, y + kRow - 1}, 12.5f, fade(it.files.empty() ? theme::text : theme::accent, a * .92f));
         }
+        drawScroll(g, {r.left, r.top + kHead + 4, r.right, r.bottom - 4}, first_, shown(), items.size(), a);
+    }
+    bool wheel(int d) override {
+        const size_t n = shown();
+        if (items.size() <= n) return false;
+        if (d < 0 && first_ + n < items.size()) ++first_;
+        if (d > 0 && first_ > 0) --first_;
+        host.relayout();
+        return true;
     }
     UINT tick(bool) override { const ULONGLONG n = GetTickCount64(); return copied_ ? (copied_ > n ? (UINT)(copied_ - n) : 1) : 0; }
     void onTick() override { copied_ = 0; host.animate(); }
 
 private:
     static constexpr float kHead = 32, kRow = 28;
+    size_t shown() const {              // сколько строк влезает под заметками
+        const int fit = std::max(3, (int)((host.room(const_cast<ClipboardBlock*>(this)) - kHead) / kRow));
+        return std::min(items.size(), (size_t)fit);
+    }
+    size_t first_ = 0;                  // прокрутка
     static constexpr size_t kMax = 10, kMaxText = 200000;
     static constexpr UINT_PTR kTimer = 1;
     HWND wnd_{};
@@ -118,7 +133,9 @@ private:
         return no;
     }
     void read() {
-        if (GetClipboardOwner() == wnd_) { lastSeq = GetClipboardSequenceNumber(); return; }   // это мы сами вернули строку
+        DWORD pid = 0;                      // это мы сами вернули строку или скопировали заметку
+        GetWindowThreadProcessId(GetClipboardOwner(), &pid);
+        if (pid == GetCurrentProcessId()) { lastSeq = GetClipboardSequenceNumber(); return; }
         Clip c;
         {
             OpenBoard b(wnd_);
@@ -203,6 +220,7 @@ private:
         items.erase(items.begin() + i);
         items.insert(items.begin(), c);
         copied_ = GetTickCount64() + 1600;
+        first_ = 0;
         host.relayout();
     }
 };

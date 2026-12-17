@@ -1,4 +1,4 @@
-// Пары: ближайшая в свёрнутом виде, список на день в раскрытом.
+// Пары: в свёрнутом виде та, что скоро начнётся, в раскрытом список на день.
 #include "../sources.h"
 #include <ctime>
 
@@ -8,21 +8,24 @@ public:
         sched_->listen(this, [this] { refresh(); host.relayout(); });
     }
     ~LessonsBlock() override { sched_->unlisten(this); }
-    const wchar_t* page() override { return L"пары"; }
+    const wchar_t* page() override { return L"учёба"; }
+    bool section() override { return true; }
+    bool solo() override { return picking_; }
     bool busy() override { return picking_ && !applied_; }
-    void pageClosed() override { closePicker(); }
+    void pageClosed() override { closePicker(); scroll_ = -1; }
     void start() override { if (!host.typing(this)) day_ = 0; fetch(); refresh(); }   // недописанная пара помнит свой день
 
     // ---- свёрнутый вид ----
+    int chipRank() override { return chip_.empty() ? 0 : 3; }
     float chipWidth(Side s) override {
         if (s != Side::Center || chip_.empty()) return 0;
         return std::min(host.gfx().textWidth(chip_, 11.5f), 210.f) + 16;
     }
     void drawChip(Side, Rect r, float a) override {
         auto& g = host.gfx();
-        g.circle(r.left + 4, (r.top + r.bottom) / 2, 1.6f, fade(soon_ ? theme::accent : theme::faint, a));
+        g.circle(r.left + 4, (r.top + r.bottom) / 2, 1.6f, fade(theme::accent, a));
         r.left += 11;
-        g.text(chip_, r, 11.5f, fade(soon_ ? theme::text : theme::dim, a));
+        g.text(chip_, r, 11.5f, fade(theme::text, a));
     }
     UINT tick(bool) override {
         SYSTEMTIME t; GetLocalTime(&t);
@@ -42,7 +45,7 @@ public:
             if (schoolStep()) return kHead + rows().size() * kPick;
             return kHead + kField + (found_.empty() ? 34.f : std::min(found_.size(), kMaxPick) * kPick + (found_.size() > kMaxPick ? 12.f : 0.f)) + kFoot;
         }
-        return kHead + std::max<size_t>(shown().size(), 1) * kRow + (sched_->isOwn() ? kPick : 0.f) + kFoot;
+        return kHead + std::clamp<size_t>(shown().size(), 1, kRows) * kRow + (sched_->isOwn() ? kPick : 0.f) + kFoot;
     }
     void layout(Rect r) override {
         size_t n = 0;
@@ -60,8 +63,9 @@ public:
             if (sched_->isOwn()) {   // своё расписание правится прямо здесь
                 put({r.left - 8, r.bottom - kFoot - kPick + 2, r.right + 8, r.bottom - kFoot + 2}, true, [this] { typePair(); });
                 const auto list = shown();
-                for (size_t i = 0; i < list.size(); ++i) {
-                    const float y = r.top + kHead + i * kRow;
+                const size_t from = first(list);
+                for (size_t i = from; i < std::min(list.size(), from + kRows); ++i) {
+                    const float y = r.top + kHead + (i - from) * kRow;
                     put(rectWH(r.right - 22, y + 3, 26, 28), true, [this, o = list[i].own] { stay(); sched_->removeOwn(o); });
                     put({r.left, y, r.right - 24, y + kRow - 2}, true, [this, o = list[i].own] { stay(); sched_->toggleEvery(o, day_); });
                 }
@@ -70,7 +74,14 @@ public:
         zones.resize(n);
     }
     bool wheel(int d) override {
-        if (!picking() || schoolStep() || found_.size() <= kMaxPick) return false;
+        if (!picking()) {
+            const auto list = shown();
+            if (list.size() <= kRows) return false;
+            scroll_ = std::clamp((int)first(list) + (d < 0 ? 1 : -1), 0, (int)(list.size() - kRows));
+            host.relayout();
+            return true;
+        }
+        if (schoolStep() || found_.size() <= kMaxPick) return false;
         if (d < 0 && first_ + kMaxPick < found_.size()) ++first_;
         if (d > 0 && first_ > 0) --first_;
         host.relayout();
@@ -91,17 +102,20 @@ public:
                    rectWH(r.left, r.top + kHead, width(r), kRow), 12.5f, fade(theme::dim, a));
             return;
         }
-        for (size_t i = 0; i < list.size(); ++i)
-            drawLesson(list[i], rectWH(r.left, r.top + kHead + i * kRow, width(r), kRow), a, d, t, sched_->isOwn() && zones.size() >= 7 + i * 2 ? (int)(5 + i * 2) : -1);
+        const size_t from = first(list);
+        for (size_t i = 0; i < kRows && from + i < list.size(); ++i)
+            drawLesson(list[from + i], rectWH(r.left, r.top + kHead + i * kRow, width(r), kRow), a, d, t, sched_->isOwn() && zones.size() >= 7 + i * 2 ? (int)(5 + i * 2) : -1);
+        drawScroll(g, {r.left, r.top + kHead + 4, r.right, r.top + kHead + kRows * kRow - 6}, from, kRows, list.size(), a);
     }
     bool step(float dt) override { return approach(fade_, 1, dt, 12); }
 
 private:
     static constexpr float kHead = 30, kRow = 38, kFoot = 26, kField = 36, kPick = 27;
-    static constexpr size_t kMax = 10, kMaxPick = 6;
+    static constexpr size_t kRows = 5, kMaxPick = 6;
+    static constexpr int kSoon = 20;      // за сколько минут пара появляется в свёрнутом виде
     std::shared_ptr<Schedule> sched_;
     std::wstring chip_;
-    bool soon_ = false;
+    int scroll_ = -1;    // первая показанная пара, -1 - ближайшая
     int day_ = 0;        // выбранный день, 0 - ближайший с парами
     float fade_ = 1;
     // выбор расписания
@@ -386,7 +400,14 @@ private:
         g.text(sub, {x, r.top + 18, r.right, r.top + 34}, 10.5f, fade(theme::dim, a));
     }
 
-    std::vector<Lesson> shown() const { auto v = sched_->day(current()); if (v.size() > kMax) v.resize(kMax); return v; }
+    std::vector<Lesson> shown() const { return sched_->day(current()); }
+    size_t first(const std::vector<Lesson>& v) const {   // в длинный день список сам доезжает до текущей пары
+        if (v.size() <= kRows) return 0;
+        size_t i = 0;
+        if (scroll_ >= 0) i = scroll_;
+        else if (current() == today()) while (i < v.size() && v[i].end() <= nowMinutes()) ++i;
+        return std::min(i, v.size() - kRows);
+    }
     void stay() { day_ = current(); }        // после правки не перескакивать на другой день
     static const Lesson* upcoming(const std::vector<Lesson>& v, int now) {
         for (auto& l : v) if (!l.gone && l.end() > now) return &l;
@@ -401,6 +422,7 @@ private:
     }
     void go(int n) {
         day_ = current() + n;
+        scroll_ = -1;
         sched_->want(day_);
         fade_ = 0;
         host.relayout();
@@ -414,15 +436,8 @@ private:
         chip_.clear();
         const int t = today(), now = nowMinutes();
         auto tail = [](const Lesson& l) { return shortName(l.name) + (l.room.empty() ? L"" : L", " + l.room); };
-        soon_ = false;
-        const auto v = sched_->day(t), next = sched_->day(t + 1);
-        if (auto* l = upcoming(v, now)) {
-            const int left = l->start - now;
-            soon_ = left <= 20;
-            if (left <= 0) chip_ = L"до " + hm(l->end()) + L" " + tail(*l);
-            else if (left <= 90) chip_ = L"через " + std::to_wstring(left) + L" мин " + tail(*l);
-            else chip_ = hm(l->start) + L" " + tail(*l);
-        } else if (auto* n = upcoming(next, -1); n && now >= 18 * 60) chip_ = L"завтра " + hm(n->start) + L" " + tail(*n);
+        for (auto& l : sched_->day(t))       // первая, которая вот-вот начнётся, даже если текущая ещё идёт
+            if (const int left = l.start - now; !l.gone && left > 0 && left <= kSoon) { chip_ = L"через " + std::to_wstring(left) + L" мин " + tail(l); break; }
     }
 };
 REGISTER_BLOCK(lessons, LessonsBlock)

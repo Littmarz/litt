@@ -30,6 +30,9 @@ struct Host {
     virtual void show(Block* b) = 0;             // раскрыть остров на вкладке блока
     virtual void close() = 0;
     virtual void drawInput(Rect r, float size, float alpha) = 0;
+    // Сколько высоты осталось блоку на вкладке, чтобы остров не разрастался. Спрашивать может только один блок на вкладку.
+    virtual float room(Block* b) = 0;
+    virtual bool onChip(Block* b) = 0;           // сейчас именно этот блок показан в свёрнутом виде
 };
 
 // Область, реагирующая на мышь. hover и press (0..1) анимируются сами.
@@ -47,6 +50,9 @@ struct Block {
     virtual ~Block() = default;
 
     virtual const wchar_t* page() { return L"плеер"; }  // вкладка в раскрытом виде, пусто - на всех
+    virtual bool first() { return false; }  // встать на своей вкладке выше соседей, что бы ни было в blocks=
+    virtual bool section() { return false; }  // раздел со своим заголовком: сверху отделяется чертой
+    virtual bool solo() { return false; }   // на время выбора спрятать соседей по вкладке
     virtual bool busy() { return false; }   // человек что-то выбирает, но ещё не закончил: не закрываться и не сбрасывать
     virtual void pageClosed() {}            // вкладку закрыли или выбор отменили: вернуться к обычному виду. При busy() зовётся только по Esc
     virtual void start() {}                 // подписаться на события (запуск и пробуждение)
@@ -58,6 +64,7 @@ struct Block {
     virtual float panelHeight() { return 0; }          // высота в раскрытом виде, 0 - не показывать
     virtual void layout(Rect) {}                       // расставить zones
     virtual void drawPanel(Rect, float /*alpha*/) {}
+    virtual int chipRank() { return 0; }               // свёрнутый вид показывает один блок, у кого число больше; 0 - нечего
     virtual float chipWidth(Side) { return 0; }        // ширина в свёрнутом виде, 0 - не показывать
     virtual void drawChip(Side, Rect, float /*alpha*/) {}
 
@@ -68,13 +75,22 @@ struct Block {
 
     Host& host;
     std::vector<Zone> zones;
+    std::wstring name;                      // имя из blocks=
     ULONGLONG due = 0;                      // служебное: когда звать onTick
 };
+
+// Тонкая полоска справа у списка, который прокручивается колесом.
+inline void drawScroll(Gfx& g, Rect area, size_t first, size_t shown, size_t total, float a) {
+    if (!total || shown >= total) return;
+    const float h = height(area), x = area.right + 10, y = area.top + h * first / total;
+    g.fill({x, area.top, x + 2, area.bottom}, 1, fade(ColorF(1, 1, 1, .05f), a));
+    g.fill({x, y, x + 2, y + h * shown / total}, 1, fade(ColorF(1, 1, 1, .28f), a));
+}
 
 using BlockFactory = std::function<std::unique_ptr<Block>(Host&)>;
 std::map<std::wstring, BlockFactory>& blockRegistry();
 struct BlockRegistrar {
     BlockRegistrar(const wchar_t* n, BlockFactory f) { blockRegistry()[n] = std::move(f); }
 };
-#define REGISTER_BLOCK(name, Cls) \
-    static BlockRegistrar reg_##name(L## #name, [](Host& h) { return std::unique_ptr<Block>(new Cls(h)); });
+#define REGISTER_BLOCK(id, Cls) \
+    static BlockRegistrar reg_##id(L## #id, [](Host& h) { std::unique_ptr<Block> b(new Cls(h)); b->name = L## #id; return b; });

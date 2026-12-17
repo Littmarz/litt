@@ -90,9 +90,10 @@ void Settings::load() {
             L"; 1 - рисовать видеокартой: больше памяти, выгоды обычно нет\r\ngpu=0\r\n"
             L"; отступ от верхнего края и сдвиг от центра (минус - влево)\r\ntop=6\r\noffset=0\r\n"
             L"; пусто - основной монитор, иначе имя вида \\\\.\\DISPLAY1\r\nmonitor=\r\n"
-            L"; порядок блоков сверху вниз, лишнее можно убрать\r\nblocks=clock,player,volume,launcher,lessons,labs,clipboard,notes\r\nseen=clipboard,notes\r\n"
+            L"; порядок блоков сверху вниз, лишнее можно убрать\r\nblocks=clock,player,volume,launcher,lessons,labs,notes,clipboard\r\nseen=clipboard,notes\r\n"
+            L"; какие вкладки показывать: плеер, учёба, карман\r\ntabs=player,study,pocket\r\n"
             L"; новая заметка из любого места, пусто - выключить\r\nnoteKey=Win+Alt+N\r\n"
-            L"; расписание: проще выбрать в самом острове, вкладка «пары»; подгруппа 0 - обе\r\nsource=\r\ncalendar=\r\ngroup=\r\ngroupName=\r\nsubgroup=0\r\n\r\n"
+            L"; расписание: проще выбрать в самом острове, вкладка «учёба»; подгруппа 0 - обе\r\nsource=\r\ncalendar=\r\ngroup=\r\ngroupName=\r\nsubgroup=0\r\n\r\n"
             L"; быстрый запуск: ярлыки, программы, папки или ссылки, до 8 штук\r\n[launch]\r\n" + defaultLaunch());
     auto num = [&](const wchar_t* k, int d) { return (int)GetPrivateProfileIntW(L"island", k, d, path.c_str()); };
     auto str = [&](const wchar_t* sec, const wchar_t* k, const wchar_t* d) {
@@ -130,6 +131,7 @@ void Settings::load() {
     clips = num(L"clips", 1) != 0;
     overVideo = num(L"overVideo", 1) != 0;
     blocks = split(order, L',');
+    tabs = split(str(L"island", L"tabs", L"player,study,pocket"), L',');
     launch.clear();
     for (int i = 1; i <= 8; ++i) {
         auto s = str(L"launch", std::to_wstring(i).c_str(), L"");
@@ -147,6 +149,9 @@ void Settings::save() {
     put(L"onlyYandex", onlyYandex ? L"1" : L"0");
     put(L"scale", std::to_wstring(scale));
     put(L"monitor", monitor);
+    std::wstring on;
+    for (auto& t : tabs) on += (on.empty() ? L"" : L",") + t;
+    put(L"tabs", on);
 }
 
 void Settings::saveGroup() {

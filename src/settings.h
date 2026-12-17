@@ -21,6 +21,7 @@ struct Settings {
     int offset = 0;           // сдвиг от центра по горизонтали
     std::wstring monitor;     // имя вида \\.\DISPLAY1, пусто - основной
     std::vector<std::wstring> blocks{L"clock", L"player", L"volume", L"launcher", L"lessons", L"labs", L"clipboard", L"notes"};
+    std::vector<std::wstring> tabs{L"player", L"study", L"pocket"};   // включённые вкладки
     std::vector<std::wstring> launch;
 
     std::wstring path;

@@ -1,4 +1,4 @@
-// Часы, дата и заряд. В свёрнутом виде: время по центру, батарея справа, если заряжается или садится.
+// Часы, дата и заряд. В свёрнутом виде: время по центру, рядом заряд, только если садится.
 #include "../block.h"
 
 class ClockBlock : public Block {
@@ -8,6 +8,7 @@ public:
     void start() override { readPower(false); }
     void powerChanged() override { readPower(true); }
 
+    int chipRank() override { return 1; }
     float chipWidth(Side s) override {
         if (s == Side::Center) return 46;
         if (s == Side::Right && showBattery()) return 40;
@@ -37,7 +38,7 @@ private:
     bool has_ = false, ac_ = false;
     int pct_ = 0;
 
-    bool showBattery() const { return has_ && ((ac_ && pct_ < 95) || (!ac_ && pct_ <= 20)); }
+    bool showBattery() const { return has_ && !ac_ && pct_ <= 20; }
     static std::wstring clock() {
         SYSTEMTIME t; GetLocalTime(&t);
         wchar_t b[16]; swprintf_s(b, L"%02d:%02d", t.wHour, t.wMinute);
