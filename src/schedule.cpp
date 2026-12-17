@@ -197,7 +197,7 @@ std::shared_ptr<Schedule> Schedule::get(Host& h) {
     if (!p) { p.reset(new Schedule(h)); one = p; }
     return p;
 }
-Schedule::Schedule(Host& h) : host_(h), source_(h.cfg().source), calendar_(h.cfg().calendar), group_(h.cfg().group), sub_(h.cfg().subgroup) { load(); loadOwn(); }
+Schedule::Schedule(Host& h) : host_(h), source_(h.cfg().source), calendar_(h.cfg().calendar), group_(h.cfg().group), sub_(h.cfg().subgroup) { load(); loadOwn(); loadPassed(); }
 
 const std::vector<Schedule::School>& Schedule::schools() {
     // Ключ с точкой - адрес сайта на системе РУЗ: чтобы добавить такой же вуз, хватит строки здесь. Остальные описаны в sites.cpp.
@@ -246,6 +246,50 @@ void Schedule::toggleEvery(int i, int day) {
     own_[i].l.every = own_[i].l.every ? 0 : parity(day);
     saveOwn();
 }
+// ---------- автоматы ----------
+// Осенний семестр с августа по январь вместе с сессией, весенний с февраля по июль.
+static int termOf(int day) {
+    int y, m, d;
+    civil(day, y, m, d);
+    return m >= 8 ? y * 2 + 1 : m == 1 ? y * 2 - 1 : y * 2;
+}
+// Одно и то же название сайт пишет по-разному: 1-ая подгруппа «Базы данных», перенос с 2026.12.18
+static std::wstring subjectKey(const std::wstring& name) {
+    std::wstring s = name;
+    if (const size_t a = s.find(L'«'), b = s.rfind(L'»'); a != std::wstring::npos && b != std::wstring::npos && b > a + 1) s = s.substr(a + 1, b - a - 1);
+    CharLowerW(s.data());
+    if (const size_t p = s.find(L"-ая подгруппа"); p == 1) s.erase(0, 14);
+    for (const wchar_t* cut : {L", перен", L"(перен"}) if (const size_t p = s.find(cut); p != std::wstring::npos && p) s.resize(p);
+    std::wstring r;
+    for (wchar_t c : s) {
+        if (c == L'ё') c = L'е';
+        if (c == 0xA0 || c == L'\t') c = L' ';
+        if (c != L' ' || (!r.empty() && r.back() != L' ')) r += c;
+    }
+    while (!r.empty() && (r.back() == L' ' || r.back() == L'.' || r.back() == L',')) r.pop_back();
+    return r;
+}
+void Schedule::loadPassed() {
+    std::ifstream f(dataFile(L"auto.txt"), std::ios::binary);
+    for (std::string line; std::getline(f, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const size_t t = line.find('\t');
+        const int term = atoi(line.c_str());
+        if (t != std::string::npos && term >= termOf(today())) passed_.push_back({term, wide(line.substr(t + 1))});   // прошлые семестры забываем
+    }
+}
+bool Schedule::passed(const std::wstring& name, int day) const {
+    return !passed_.empty() && std::find(passed_.begin(), passed_.end(), std::pair(termOf(day), subjectKey(name))) != passed_.end();
+}
+void Schedule::togglePassed(const std::wstring& name, int day) {
+    const std::pair mark(termOf(day), subjectKey(name));
+    if (!std::erase(passed_, mark)) passed_.push_back(mark);
+    std::string s;
+    for (auto& [t, n] : passed_) s += std::to_string(t) + "\t" + narrow(n) + "\n";
+    writeFile(dataFile(L"auto.txt"), s);
+    notify();
+}
+
 std::vector<int> Schedule::subs() const {
     std::vector<int> r;
     if (source_ == L"istu") r = {1, 2};

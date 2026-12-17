@@ -55,7 +55,7 @@ public:
     void drawPanel(Rect r, float a) override {
         auto& g = host.gfx();
         int make = 0, give = 0, total = 0;
-        for (auto& i : items_) { make += count(i, '0'); give += count(i, '0') + count(i, '1'); total += (int)i.st.size(); }
+        for (auto& i : items_) if (!passed(i)) { make += count(i, '0'); give += count(i, '0') + count(i, '1'); total += (int)i.st.size(); }
         const std::wstring head = adding_ ? L"Какой предмет добавить?" : L"Лабы";
         g.text(head, {r.left, r.top, r.right - 88, r.top + 26}, 14, fade(theme::text, a), Align::Left, theme::ui, 600);
         if (!adding_ && total) {
@@ -73,10 +73,10 @@ public:
             const auto& it = items_[i];
             const int m = count(it, '0'), s = m + count(it, '1');
             const bool open = (int)i == opened_, all = open && hovered(Act::All, (int)i);   // под курсором надпись превращается в кнопку
-            const std::wstring st = all ? L"отметить всё сданным" : it.st.empty() ? (open ? L"сколько лаб? жми +" : L"сколько лаб?") : !s ? L"всё сдано" : remains(m, s);
+            const std::wstring st = all ? L"отметить всё сданным" : passed(it) ? L"автомат" : it.st.empty() ? (open ? L"сколько лаб? жми +" : L"сколько лаб?") : !s ? L"всё сдано" : remains(m, s);
             const float w = g.textWidth(st, 10.5f, theme::mono), x = r.right - (open ? 54.f : 0.f);
-            g.text(st, {x - w, y, x + 2, y + kRow}, 10.5f, fade(all || (!it.st.empty() && !s) ? theme::accent : theme::dim, a), Align::Left, theme::mono);
-            g.text(it.name, {r.left, y, x - w - 10, y + kRow}, 12.5f, fade(theme::text, a * (!open && !it.st.empty() && !s ? .6f : 1.f)), Align::Left, theme::ui, 500);
+            g.text(st, {x - w, y, x + 2, y + kRow}, 10.5f, fade(all || (!it.st.empty() && !s && !passed(it)) ? theme::accent : theme::dim, a), Align::Left, theme::mono);
+            g.text(it.name, {r.left, y, x - w - 10, y + kRow}, 12.5f, fade(theme::text, a * (!open && (passed(it) || (!it.st.empty() && !s)) ? .6f : 1.f)), Align::Left, theme::ui, 500);
             y += rowHeight(i);
         }
         drawScroll(g, {r.left, r.top + kHead + 4, r.right, r.bottom - 4}, first_, last() - first_, items_.size(), a);
@@ -117,9 +117,10 @@ private:
         const size_t n = items_[i].st.size();
         return (int)i != opened_ || !n ? kRow : kRow + 4 + ((n + kPerLine - 1) / kPerLine) * kStep;
     }
-    void sortItems() {           // видно мало строк, поэтому полностью сданное уходит вниз; не под курсором, а когда вкладку закрыли
-        std::stable_partition(items_.begin(), items_.end(), [](auto& i) { return i.st.empty() || i.st.find_first_not_of('2') != std::string::npos; });
+    void sortItems() {           // видно мало строк, поэтому полностью сданное и автоматы уходят вниз; не под курсором, а когда вкладку закрыли
+        std::stable_partition(items_.begin(), items_.end(), [this](auto& i) { return !passed(i) && (i.st.empty() || i.st.find_first_not_of('2') != std::string::npos); });
     }
+    bool passed(const Item& i) const { return sched_->passed(i.name, today()); }
     void reveal(int i) {         // раскрытый предмет не должен остаться за краем списка
         opened_ = i;
         if (i < 0) return;

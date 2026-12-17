@@ -12,6 +12,7 @@ struct Lesson {
     int every = 0;                        // своё: 0 - каждую неделю, 1 и 2 - через неделю
     int end() const { return start + len; }
     bool lab() const { return type.find(L"аборатор") != std::wstring::npos; }
+    bool exam() const { return type.find(L"кзамен") != std::wstring::npos || type.find(L"онсультац") != std::wstring::npos; }  // автомат за зачёт их не отменяет
 };
 
 // Дни считаются целыми числами (от 01.01.1970), так проще складывать и сравнивать.
@@ -46,6 +47,10 @@ public:
     void toggleEvery(int i, int day);               // каждую неделю <-> через неделю, считая от показанной
     const std::wstring& group() const { return group_; }
     int sub() const { return sub_; }
+    // Автомат: предмет уже зачтён. Отметка живёт один семестр, хранится в data/auto.txt.
+    bool passed(const std::wstring& name, int day) const;
+    bool passed(const Lesson& l, int day) const { return !l.exam() && passed(l.name, day); }
+    void togglePassed(const std::wstring& name, int day);
     void want(int day);                             // загрузить неделю, если её нет или она устарела
     State state(int day) const;
     std::vector<Lesson> day(int day) const;         // пары своей подгруппы
@@ -71,6 +76,8 @@ private:
     struct Own { int weekday; Lesson l; };
     std::vector<Own> own_;
     int sub_;
+    std::vector<std::pair<int, std::wstring>> passed_;   // семестр и предмет
+    void loadPassed();
     std::map<int, Week> weeks_;
     std::map<int, ULONGLONG> failed_;
     std::map<int, bool> loading_;

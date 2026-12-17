@@ -66,9 +66,15 @@ public:
                 const size_t from = first(list);
                 for (size_t i = from; i < std::min(list.size(), from + kRows); ++i) {
                     const float y = r.top + kHead + (i - from) * kRow;
+                    put(rectWH(r.right - 96, y + 18, 72, 18), !list[i].exam(), [this, n = list[i].name] { togglePassed(n); });
                     put(rectWH(r.right - 22, y + 3, 26, 28), true, [this, o = list[i].own] { stay(); sched_->removeOwn(o); });
                     put({r.left, y, r.right - 24, y + kRow - 2}, true, [this, o = list[i].own] { stay(); sched_->toggleEvery(o, day_); });
                 }
+            } else {
+                const auto list = shown();
+                const size_t from = first(list);
+                for (size_t i = from; i < std::min(list.size(), from + kRows); ++i)      // клик по паре - автомат по предмету
+                    put({r.left - 8, r.top + kHead + (i - from) * kRow, r.right + 8, r.top + kHead + (i - from + 1) * kRow - 2}, !list[i].exam(), [this, n = list[i].name] { togglePassed(n); });
             }
         }
         zones.resize(n);
@@ -104,7 +110,7 @@ public:
         }
         const size_t from = first(list);
         for (size_t i = 0; i < kRows && from + i < list.size(); ++i)
-            drawLesson(list[from + i], rectWH(r.left, r.top + kHead + i * kRow, width(r), kRow), a, d, t, sched_->isOwn() && zones.size() >= 7 + i * 2 ? (int)(5 + i * 2) : -1);
+            drawLesson(list[from + i], rectWH(r.left, r.top + kHead + i * kRow, width(r), kRow), a, d, t, i);
         drawScroll(g, {r.left, r.top + kHead + 4, r.right, r.top + kHead + kRows * kRow - 6}, from, kRows, list.size(), a);
     }
     bool step(float dt) override { return approach(fade_, 1, dt, 12); }
@@ -374,12 +380,17 @@ private:
             g.icon(i ? Icon::Right : Icon::Left, cx, cy, 16, fade(theme::text, a * (.55f + .45f * zones[i].hover)));
         }
     }
-    void drawLesson(const Lesson& l, Rect r, float a, int d, int t, int z) {
+    void drawLesson(const Lesson& l, Rect r, float a, int d, int t, size_t i) {
         auto& g = host.gfx();
-        const float del = z < 0 ? 0 : zones[z].hover, row = z < 0 ? 0 : zones[z + 1].hover, edit = std::max(del, row);
+        const bool own = sched_->isOwn(), pass = sched_->passed(l, d);
+        auto hover = [&](size_t z) { return z < zones.size() ? zones[z].hover : 0.f; };
+        const float mark = own ? hover(5 + i * 3) : hover(4 + i);      // наведено на «автомат»
+        const float del = own ? hover(6 + i * 3) : 0, row = own ? hover(7 + i * 3) : 0, edit = own ? std::max({del, row, mark}) : 0;
         const int now = nowMinutes();
-        const bool live = d == t && !l.gone && now >= l.start && now < l.end(), past = d < t || (d == t && now >= l.end());
-        a *= l.gone ? .45f : past ? .5f : 1.f;
+        const bool live = d == t && !l.gone && !pass && now >= l.start && now < l.end(), past = d < t || (d == t && now >= l.end());
+        const float full = a;
+        a *= l.gone || pass ? .45f : past ? .5f : 1.f;
+        if (!own) g.fill({r.left - 8, r.top, r.right + 8, r.bottom - 2}, 10, fade(ColorF(1, 1, 1, .05f), full * mark));
         if (live) g.fill({r.left - 8, r.top, r.right + 8, r.bottom - 2}, 10, fade(theme::accent, a * .08f));
         g.fill({r.left, r.top + 5, r.left + 3, r.bottom - 7}, 1.5f, fade(l.lab() ? theme::accent : ColorF(1, 1, 1, .25f), a));  // мятная полоска - лабораторная
         g.text(hm(l.start), {r.left + 11, r.top + 2, r.left + 56, r.top + 19}, 11.5f, fade(live ? theme::accent : theme::text, a), Align::Left, theme::mono, 500);
@@ -394,10 +405,15 @@ private:
         if (l.sub && !sched_->sub()) sub += (sub.empty() ? L"" : L" · ") + std::to_wstring(l.sub) + L" подгруппа";
         if (!l.note.empty()) sub += (sub.empty() ? L"" : L" · ") + l.note;
         if (l.every) sub += (sub.empty() ? L"" : L" · ") + std::wstring(L"через неделю");
-        if (row > .5f) sub = l.every ? L"нажми, если каждую неделю" : L"нажми, если через неделю";
+        if (pass) sub += (sub.empty() ? L"" : L" · ") + std::wstring(L"автомат");
+        if (!own && mark > .5f) sub = pass ? L"нажми, чтобы снять автомат" : L"нажми, если автомат";
+        else if (own && mark > .5f) sub = pass ? L"снять автомат" : L"весь предмет зачтён";
+        else if (row > .5f) sub = l.every ? L"нажми, если каждую неделю" : L"нажми, если через неделю";
         else if (del > .5f) sub = L"убрать пару";
         if (live && edit < .5f) sub += L" · ещё " + std::to_wstring(l.end() - now) + L" мин";
-        g.text(sub, {x, r.top + 18, r.right, r.top + 34}, 10.5f, fade(theme::dim, a));
+        const bool ask = !own && mark > .5f;
+        g.text(sub, {x, r.top + 18, r.right - (own ? 80.f * edit : 0.f), r.top + 34}, 10.5f, fade(theme::dim, ask ? full : a));
+        if (own && edit > .01f && !l.exam()) g.text(L"автомат", {r.right - 94, r.top + 18, r.right - 26, r.top + 34}, 10.5f, fade(theme::accent, full * edit * (.55f + .45f * mark)), Align::Right, theme::mono);
     }
 
     std::vector<Lesson> shown() const { return sched_->day(current()); }
@@ -408,6 +424,7 @@ private:
         else if (current() == today()) while (i < v.size() && v[i].end() <= nowMinutes()) ++i;
         return std::min(i, v.size() - kRows);
     }
+    void togglePassed(const std::wstring& name) { stay(); sched_->togglePassed(name, day_); }
     void stay() { day_ = current(); }        // после правки не перескакивать на другой день
     static const Lesson* upcoming(const std::vector<Lesson>& v, int now) {
         for (auto& l : v) if (!l.gone && l.end() > now) return &l;
@@ -437,7 +454,7 @@ private:
         const int t = today(), now = nowMinutes();
         auto tail = [](const Lesson& l) { return shortName(l.name) + (l.room.empty() ? L"" : L", " + l.room); };
         for (auto& l : sched_->day(t))       // первая, которая вот-вот начнётся, даже если текущая ещё идёт
-            if (const int left = l.start - now; !l.gone && left > 0 && left <= kSoon) { chip_ = L"через " + std::to_wstring(left) + L" мин " + tail(l); break; }
+            if (const int left = l.start - now; !l.gone && left > 0 && left <= kSoon && !sched_->passed(l, t)) { chip_ = L"через " + std::to_wstring(left) + L" мин " + tail(l); break; }
     }
 };
 REGISTER_BLOCK(lessons, LessonsBlock)
