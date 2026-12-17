@@ -82,10 +82,10 @@ static std::wstring defaultLaunch() {
 }
 
 void Settings::load() {
-    path = exeDir() + L"\\island.ini";
+    path = exeDir() + L"\\litt.ini";
     if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES)
         writeUtf16(path,
-            L"; Настройки острова. После правки: значок в трее -> Перечитать настройки.\r\n"
+            L"; Настройки Litt. После правки: значок в трее -> Перечитать настройки.\r\n"
             L"[island]\r\nhover=1\r\nbars=1\r\nhideFullscreen=1\r\noverVideo=1\r\nonlyYandex=0\r\nscale=100\r\n"
             L"; 1 - рисовать видеокартой: больше памяти, выгоды обычно нет\r\ngpu=0\r\n"
             L"; отступ от верхнего края и сдвиг от центра (минус - влево)\r\ntop=6\r\noffset=0\r\n"
@@ -142,13 +142,20 @@ void Settings::save() {
 static const wchar_t* kRun = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
 bool autostartEnabled() {
-    return RegGetValueW(HKEY_CURRENT_USER, kRun, L"LittmarzIsland", RRF_RT_REG_SZ, nullptr, nullptr, nullptr) == ERROR_SUCCESS;
+    return RegGetValueW(HKEY_CURRENT_USER, kRun, L"Litt", RRF_RT_REG_SZ, nullptr, nullptr, nullptr) == ERROR_SUCCESS;
 }
 
 void setAutostart(bool on) {
-    if (!on) { RegDeleteKeyValueW(HKEY_CURRENT_USER, kRun, L"LittmarzIsland"); return; }
+    if (!on) { RegDeleteKeyValueW(HKEY_CURRENT_USER, kRun, L"Litt"); return; }
     wchar_t b[MAX_PATH * 2];
     GetModuleFileNameW(nullptr, b, ARRAYSIZE(b));
     std::wstring v = L"\"" + std::wstring(b) + L"\"";
-    RegSetKeyValueW(HKEY_CURRENT_USER, kRun, L"LittmarzIsland", REG_SZ, v.c_str(), (DWORD)((v.size() + 1) * 2));
+    RegSetKeyValueW(HKEY_CURRENT_USER, kRun, L"Litt", REG_SZ, v.c_str(), (DWORD)((v.size() + 1) * 2));
+}
+
+void migrateName() {
+    MoveFileW((exeDir() + L"\\island.ini").c_str(), (exeDir() + L"\\litt.ini").c_str());  // готовый litt.ini не перезапишет
+    if (RegGetValueW(HKEY_CURRENT_USER, kRun, L"LittmarzIsland", RRF_RT_REG_SZ, nullptr, nullptr, nullptr) != ERROR_SUCCESS) return;
+    setAutostart(true);
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, kRun, L"LittmarzIsland");
 }

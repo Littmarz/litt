@@ -1,5 +1,5 @@
 // Блок острова. Чтобы добавить новый: создайте src/blocks/имя.cpp, унаследуйте Block,
-// в конце файла напишите REGISTER_BLOCK(имя, Класс) и допишите имя в blocks= в island.ini.
+// в конце файла напишите REGISTER_BLOCK(имя, Класс) и допишите имя в blocks= в litt.ini.
 #pragma once
 #include "common.h"
 #include "gfx.h"

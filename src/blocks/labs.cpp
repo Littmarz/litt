@@ -32,6 +32,7 @@ public:
             for (size_t i = first_; i < last(); ++i) {
                 add(rectWH(r.right - 46, y, 23, 22), Act::Minus, (int)i);
                 add(rectWH(r.right - 23, y, 23, 22), Act::Plus, (int)i);
+                add(rectWH(r.right - 196, y, 144, 22), Act::All, (int)i);
                 for (size_t k = 0; k < items_[i].st.size(); ++k) add(inflate(cell(r, y, k), 2.5f), Act::Cell, (int)i, (int)k);
                 y += rowHeight(items_[i]);
             }
@@ -60,9 +61,10 @@ public:
         for (size_t i = first_; i < last(); ++i) {
             const auto& it = items_[i];
             const int m = count(it, '0'), s = m + count(it, '1');
-            const std::wstring st = it.st.empty() ? L"сколько лаб? жми +" : !s ? L"всё сдано" : remains(m, s, false);
+            const bool all = hovered(Act::All, (int)i);   // под курсором надпись превращается в кнопку
+            const std::wstring st = all ? L"отметить всё сданным" : it.st.empty() ? L"сколько лаб? жми +" : !s ? L"всё сдано" : remains(m, s, false);
             const float w = g.textWidth(st, 10.5f, theme::mono);
-            g.text(st, {r.right - 54 - w, y, r.right - 52, y + 22}, 10.5f, fade(!it.st.empty() && !s ? theme::accent : theme::dim, a), Align::Left, theme::mono);
+            g.text(st, {r.right - 54 - w, y, r.right - 52, y + 22}, 10.5f, fade(all || (!it.st.empty() && !s) ? theme::accent : theme::dim, a), Align::Left, theme::mono);
             g.text(it.name, {r.left, y, r.right - 54 - w - 10, y + 22}, 12.5f, fade(theme::text, a), Align::Left, theme::ui, 500);
             y += rowHeight(it);
         }
@@ -81,7 +83,7 @@ public:
 
 private:
     struct Item { std::wstring name; std::string st; };          // st: по символу на лабу: 0 нет, 1 сделана, 2 сдана
-    enum class Act { Toggle, Pick, Custom, Minus, Plus, Cell };
+    enum class Act { Toggle, Pick, Custom, Minus, Plus, All, Cell };
     struct Hit { Rect r; Act act; int i = 0, k = 0; };
     static constexpr float kHead = 32, kPick = 27, kCell = 17, kStep = 22;
     static constexpr size_t kPerLine = 16, kMaxRows = 5, kMaxPick = 7, kMaxLabs = 32;
@@ -111,6 +113,7 @@ private:
     // Убавить можно только пустую клетку в конце, чтобы случайно не стереть отметку. Предмет без клеток удаляется.
     bool enabled(const Hit& h) const {
         if (h.act == Act::Minus) { auto& s = items_[h.i].st; return s.empty() || s.back() == '0'; }
+        if (h.act == Act::All) return items_[h.i].st.find_first_not_of('2') != std::string::npos;
         if (h.act == Act::Plus) return items_[h.i].st.size() < kMaxLabs;
         return true;
     }
@@ -137,12 +140,18 @@ private:
             else { items_.erase(items_.begin() + h.i); first_ = items_.size() > kMaxRows ? std::min(first_, items_.size() - kMaxRows) : 0; }
             break;
         case Act::Plus: items_[h.i].st += '0'; break;
+        case Act::All: items_[h.i].st.assign(items_[h.i].st.size(), '2'); break;
         case Act::Cell: { char& c = items_[h.i].st[h.k]; c = c == '2' ? '0' : c + 1; break; }
         }
         if (h.act != Act::Toggle) save();
         host.relayout();
     }
 
+    bool hovered(Act a, int i) const {
+        for (size_t n = 0; n < hits_.size() && n < zones.size(); ++n)
+            if (hits_[n].act == a && hits_[n].i == i) return zones[n].on && zones[n].over;
+        return false;
+    }
     void drawHit(const Hit& h, const Zone& z, float a) {
         auto& g = host.gfx();
         const float cx = (h.r.left + h.r.right) / 2, cy = (h.r.top + h.r.bottom) / 2;

@@ -15,8 +15,8 @@ constexpr UINT WM_POST = WM_APP + 1, WM_TRAY = WM_APP + 2, WM_BAR = WM_APP + 3, 
                WM_PIN = WM_APP + 5;                                // для проверок: держать раскрытым без мыши
 enum { T_TICK = 1, T_OPEN, T_CLOSE, T_TOAST, T_CHECK1, T_CHECK2, T_CHECK3 };
 enum : unsigned { S_FULLSCREEN = 1, S_HIDDEN = 2, S_DISPLAY = 4, S_LOCKED = 8 };
-const wchar_t* kClass = L"LittmarzIslandView";
-const wchar_t* kPadClass = L"LittmarzIslandPad";
+const wchar_t* kClass = L"LittView";
+const wchar_t* kPadClass = L"LittPad";
 }
 
 class App : public Host {
@@ -115,7 +115,7 @@ private:
         wchar_t b[512]; va_list a; va_start(a, fmt); vswprintf_s(b, fmt, a); va_end(a);
         SYSTEMTIME t; GetLocalTime(&t);
         FILE* f = nullptr;
-        if (_wfopen_s(&f, (exeDir() + L"\\island.log").c_str(), L"a, ccs=UTF-8") || !f) return;
+        if (_wfopen_s(&f, (exeDir() + L"\\litt.log").c_str(), L"a, ccs=UTF-8") || !f) return;
         fwprintf(f, L"%02d:%02d:%02d.%03d %s\n", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, b);
         fclose(f);
     }
@@ -562,7 +562,7 @@ private:
         n.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
         n.uCallbackMessage = WM_TRAY;
         n.hIcon = (HICON)LoadImageW(inst_, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED);
-        wcscpy_s(n.szTip, L"Остров");
+        wcscpy_s(n.szTip, L"Litt");
         Shell_NotifyIconW(op, &n);
     }
     void showMenu() {
@@ -584,7 +584,7 @@ private:
             EnumDisplaySettingsW(mons[i].c_str(), ENUM_CURRENT_SETTINGS, &dm);
             add(mn, MON + (int)i, std::to_wstring(dm.dmPelsWidth) + L"×" + std::to_wstring(dm.dmPelsHeight) + L"  " + mons[i].substr(4), cfg_.monitor == mons[i]);
         }
-        add(m, HIDE, sleep_ & S_HIDDEN ? L"Показать остров" : L"Скрыть остров");
+        add(m, HIDE, sleep_ & S_HIDDEN ? L"Показать Litt" : L"Скрыть Litt");
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
         add(m, HOVER, L"Раскрывать при наведении", cfg_.hover);
         add(m, BARS, L"Живой эквалайзер", cfg_.bars);
@@ -711,8 +711,8 @@ int App::run(HINSTANCE inst, bool logOn) {
     c.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
     RegisterClassExW(&c);
     const DWORD ex = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED;
-    view_ = CreateWindowExW(ex | WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP, kClass, L"Остров", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, inst, nullptr);
-    pad_ = CreateWindowExW(ex, kPadClass, L"Остров", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, inst, nullptr);
+    view_ = CreateWindowExW(ex | WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP, kClass, L"Litt", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, inst, nullptr);
+    pad_ = CreateWindowExW(ex, kPadClass, L"Litt", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, inst, nullptr);
     SetLayeredWindowAttributes(view_, 0, 255, LWA_ALPHA);
     SetLayeredWindowAttributes(pad_, 0, 1, LWA_ALPHA);  // почти невидимо, но мышь ловит
 
@@ -768,13 +768,15 @@ int App::run(HINSTANCE inst, bool logOn) {
 }
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
-    CreateMutexW(nullptr, TRUE, L"LittmarzIslandSingle");
+    CreateMutexW(nullptr, TRUE, L"LittSingle");
     const bool quit = wcsstr(cmd, L"--quit") != nullptr;
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         if (HWND h = FindWindowW(kClass, nullptr)) PostMessageW(h, quit ? WM_CLOSE : WM_SHOWUP, 0, 0);
         return 0;
     }
     if (quit) return 0;
+    if (HWND old = FindWindowW(L"LittmarzIslandView", nullptr)) PostMessageW(old, WM_CLOSE, 0, 0);  // версия со старым именем
+    migrateName();
     CO_MTA_USAGE_COOKIE ck;
     CoIncrementMTAUsage(&ck);
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);

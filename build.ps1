@@ -1,10 +1,10 @@
-﻿# Сборка island.exe. Нужна Visual Studio с компонентом "Разработка классических приложений на C++".
+﻿# Сборка litt.exe. Нужна Visual Studio с компонентом "Разработка классических приложений на C++".
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 $vs = & $vswhere -latest -products * -property installationPath
 if (-not $vs) { throw 'Visual Studio не найдена' }
-$exe = Join-Path $root 'island.exe'
+$exe = Join-Path $root 'litt.exe'
 if (Test-Path $exe) { & $exe --quit; Start-Sleep -Milliseconds 700 }
 $obj = Join-Path $root 'build'
 New-Item -ItemType Directory -Force $obj | Out-Null
@@ -16,8 +16,8 @@ chcp 65001 >nul
 set "PATH=%PATH%;${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
 call "$vs\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
 cd /d "$obj"
-rc /nologo /fo island.res "$root\src\island.rc" || exit /b 1
-cl /nologo /std:c++20 /EHsc /O1 /GL /Gy /MT /MP /utf-8 /W3 /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0A00 $src island.res /Fe"$exe" /link /LTCG /OPT:REF,ICF /SUBSYSTEM:WINDOWS /MANIFEST:NO /DELAYLOAD:winhttp.dll $($libs -join ' ') || exit /b 1
+rc /nologo /fo litt.res "$root\src\litt.rc" || exit /b 1
+cl /nologo /std:c++20 /EHsc /O1 /GL /Gy /MT /MP /utf-8 /W3 /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0A00 $src litt.res /Fe"$exe" /link /LTCG /OPT:REF,ICF /SUBSYSTEM:WINDOWS /MANIFEST:NO /DELAYLOAD:winhttp.dll $($libs -join ' ') || exit /b 1
 "@
 $file = Join-Path $obj 'build.cmd'
 [IO.File]::WriteAllText($file, $bat, (New-Object Text.UTF8Encoding $false))

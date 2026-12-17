@@ -1,4 +1,4 @@
-// Быстрый запуск: значки из раздела [launch] в island.ini.
+// Быстрый запуск: значки из раздела [launch] в litt.ini.
 #include "../block.h"
 #include <atomic>
 #include <shlobj.h>

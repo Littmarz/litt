@@ -1,4 +1,4 @@
-// Настройки в island.ini рядом с программой.
+// Настройки в litt.ini рядом с программой.
 #pragma once
 #include "common.h"
 
@@ -28,5 +28,6 @@ std::wstring dataFile(const wchar_t* name);            // путь в папке
 bool writeFile(const std::wstring& path, const std::string& text);  // через временный файл, чтобы не испортить при сбое
 std::string narrow(const std::wstring& s);             // UTF-16 -> UTF-8
 std::wstring wide(const std::string& s);
+void migrateName();        // перенос настроек и автозапуска со старого имени island.exe
 bool autostartEnabled();
 void setAutostart(bool on);
