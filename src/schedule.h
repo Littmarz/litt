@@ -23,7 +23,14 @@ std::wstring shortName(const std::wstring& name);   // "Операционные
 class Schedule : public std::enable_shared_from_this<Schedule> {
 public:
     enum class State { None, Loading, Failed, Ready };
+    struct Group { std::wstring id, name; };
+    using Found = std::function<void(bool ok, std::vector<Group>)>;
     static std::shared_ptr<Schedule> get(Host& h);
+    void find(const std::wstring& query, Found done);  // поиск группы на сайте по части названия
+    void setGroup(const Group& g, int sub);         // сменить группу или подгруппу и запомнить в настройках
+    bool hasGroup() const { return !group_.empty(); }
+    const std::wstring& group() const { return group_; }
+    int sub() const { return sub_; }
     void want(int day);                             // загрузить неделю, если её нет или она устарела
     State state(int day) const;
     std::vector<Lesson> day(int day) const;         // пары своей подгруппы
@@ -32,12 +39,14 @@ public:
     void unlisten(void* owner) { std::erase_if(listeners_, [=](auto& l) { return l.first == owner; }); }
 
 private:
-    struct Week { long long at = 0; std::map<int, std::vector<Lesson>> days; };
+    struct Week { long long at = 0; std::wstring title; std::map<int, std::vector<Lesson>> days; };
     explicit Schedule(Host& h);
     void load();
     void save() const;
     static bool parse(const std::string& html, Week& out);
-    static bool download(const std::wstring& path, std::string& out);
+    static bool download(const std::wstring& path, std::string& out, const std::string& form = {});  // с form - POST
+    static std::vector<Group> parseGroups(const std::string& html, std::wstring query);
+    void notify();
 
     Host& host_;
     std::wstring group_;

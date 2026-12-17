@@ -23,7 +23,7 @@ class App : public Host {
 public:
     int run(HINSTANCE inst, bool log);
     Gfx& gfx() override { return gfx_; }
-    const Settings& cfg() override { return cfg_; }
+    Settings& cfg() override { return cfg_; }
     bool isOpen() override { return open_; }
     bool quiet() override { return video_; }
     void input(void* owner, std::wstring hint, std::function<void(const std::wstring&)> done) override {

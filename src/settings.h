@@ -10,8 +10,9 @@ struct Settings {
     bool gpu = false;         // рисовать видеокартой вместо процессора (больше памяти)
     int scale = 100;          // размер в процентах
     bool overVideo = true;    // поверх полноэкранного видео остаётся свёрнутый вид
-    std::wstring group = L"478238";  // номер группы из адреса расписания ИРНИТУ
-    int subgroup = 1;         // 0 - показывать обе подгруппы
+    std::wstring group;       // номер группы из адреса расписания ИРНИТУ, пусто - ещё не выбрана
+    std::wstring groupName;   // её название, только для показа
+    int subgroup = 0;         // 0 - показывать обе подгруппы
     int top = 6;              // отступ сверху
     int offset = 0;           // сдвиг от центра по горизонтали
     std::wstring monitor;     // имя вида \\.\DISPLAY1, пусто - основной
@@ -21,6 +22,7 @@ struct Settings {
     std::wstring path;
     void load();              // создаёт файл при первом запуске
     void save();
+    void saveGroup();         // только группа и подгруппа
 };
 
 std::wstring exeDir();

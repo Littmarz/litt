@@ -11,7 +11,7 @@ enum class Side { Left, Center, Right };
 // Что остров даёт блокам. post() можно звать из любого потока, остальное - только из основного.
 struct Host {
     virtual Gfx& gfx() = 0;
-    virtual const Settings& cfg() = 0;
+    virtual Settings& cfg() = 0;
     virtual bool isOpen() = 0;
     virtual bool quiet() = 0;      // поверх видео: никаких постоянных анимаций
     virtual void animate() = 0;    // перерисовать и крутить кадры, пока step() возвращает true

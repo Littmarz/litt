@@ -79,6 +79,11 @@ static void splitName(const std::wstring& raw, Lesson& l) {
 
 bool Schedule::parse(const std::string& h, Week& out) {
     if (h.find("info-block") == std::string::npos) return false;  // не страница расписания
+    if (size_t p = h.find("info-block-header\">"); p != std::string::npos) {  // "Группа ИСТб-25-2"
+        p += 19;
+        out.title = clean(h.substr(p, h.find('<', p) - p));
+        if (out.title.rfind(L"Группа ", 0) == 0) out.title.erase(0, 7); else out.title.clear();
+    }
     // Действующую половину сетки берём из класса контейнера. Имена odd/even на сайте не совпадают
     // с названием недели, поэтому по календарю её вычислять нельзя.
     const std::string active = h.find("sch-list-week-odd") != std::string::npos ? "week-odd" : "week-even";
@@ -160,15 +165,42 @@ bool Schedule::parse(const std::string& h, Week& out) {
     return true;
 }
 
-bool Schedule::download(const std::wstring& path, std::string& out) {
+// Ответ поиска: ссылки вида <a href="/raspisanie/grup/478238/"><span ...>ИСТб-25</span>-2</a>, там же преподаватели и аудитории.
+std::vector<Schedule::Group> Schedule::parseGroups(const std::string& h, std::wstring q) {
+    static const std::string key = "href=\"/raspisanie/grup/";
+    std::vector<Group> all, exact;
+    CharUpperW(q.data());
+    for (size_t p = h.find("page-content"); (p = h.find(key, p)) != std::string::npos;) {
+        p += key.size();
+        Group g;
+        while (p < h.size() && isdigit((unsigned char)h[p])) g.id += h[p++];
+        const size_t b = h.find('>', p), e = h.find("</a>", p);
+        if (e == std::string::npos || b > e) break;
+        std::string t;
+        bool tag = false;
+        for (size_t i = b + 1; i < e; ++i) { if (h[i] == '<') tag = true; else if (h[i] == '>') tag = false; else if (!tag) t += h[i]; }
+        g.name = clean(t);
+        if (g.id.empty() || g.name.empty() || std::any_of(all.begin(), all.end(), [&](auto& x) { return x.id == g.id; })) continue;
+        all.push_back(g);
+        std::wstring up = g.name;
+        CharUpperW(up.data());
+        if (up.find(q) != std::wstring::npos) exact.push_back(g);
+    }
+    auto& r = exact.empty() ? all : exact;  // сайт примешивает и группы, где совпало не название
+    std::sort(r.begin(), r.end(), [](auto& a, auto& b) { return a.name < b.name; });
+    return r;
+}
+
+bool Schedule::download(const std::wstring& path, std::string& out, const std::string& form) {
     struct H { HINTERNET h; ~H() { if (h) WinHttpCloseHandle(h); } };
     H s{WinHttpOpen(L"Mozilla/5.0 (Windows NT 10.0; Win64; x64)", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0)};
     if (!s.h) return false;
     WinHttpSetTimeouts(s.h, 8000, 8000, 10000, 15000);
     H c{WinHttpConnect(s.h, L"www.istu.edu", INTERNET_DEFAULT_HTTPS_PORT, 0)};
     if (!c.h) return false;
-    H r{WinHttpOpenRequest(c.h, L"GET", path.c_str(), nullptr, nullptr, nullptr, WINHTTP_FLAG_SECURE)};
-    if (!r.h || !WinHttpSendRequest(r.h, nullptr, 0, nullptr, 0, 0, 0) || !WinHttpReceiveResponse(r.h, nullptr)) return false;
+    H r{WinHttpOpenRequest(c.h, form.empty() ? L"GET" : L"POST", path.c_str(), nullptr, nullptr, nullptr, WINHTTP_FLAG_SECURE)};
+    const wchar_t* type = form.empty() ? nullptr : L"Content-Type: application/x-www-form-urlencoded";
+    if (!r.h || !WinHttpSendRequest(r.h, type, type ? (DWORD)-1 : 0, (void*)form.data(), (DWORD)form.size(), (DWORD)form.size(), 0) || !WinHttpReceiveResponse(r.h, nullptr)) return false;
     DWORD code = 0, n = sizeof code;
     WinHttpQueryHeaders(r.h, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &code, &n, nullptr);
     if (code != 200) return false;
@@ -221,7 +253,37 @@ void Schedule::save() const {
     writeFile(dataFile(L"schedule.txt"), s);
 }
 
+void Schedule::notify() {
+    const auto copy = listeners_;
+    for (auto& l : copy) l.second();
+}
+
+void Schedule::setGroup(const Group& g, int sub) {
+    if (g.id != group_) { weeks_.clear(); failed_.clear(); loading_.clear(); }
+    group_ = g.id;
+    sub_ = sub;
+    auto& c = host_.cfg();
+    c.group = g.id; c.groupName = g.name; c.subgroup = sub;
+    c.saveGroup();
+    notify();
+}
+
+void Schedule::find(const std::wstring& query, Found done) {
+    struct Job { std::weak_ptr<Schedule> me; Host* host; std::wstring q; Found done; };
+    auto* job = new Job{weak_from_this(), &host_, query, std::move(done)};
+    const auto work = [](PTP_CALLBACK_INSTANCE, void* c) {
+        std::unique_ptr<Job> j((Job*)c);
+        std::string form = "zapros=", html;
+        for (unsigned char ch : narrow(j->q)) { char b[4]; sprintf_s(b, "%%%02X", ch); form += b; }
+        const bool ok = download(L"/raspisanie/poisk", html, form);
+        auto list = ok ? parseGroups(html, j->q) : std::vector<Group>{};
+        j->host->post([me = j->me, done = std::move(j->done), ok, list = std::move(list)] { if (me.lock()) done(ok, list); });
+    };
+    if (!TrySubmitThreadpoolCallback(work, job, nullptr)) { auto d = std::move(job->done); delete job; d(false, {}); }
+}
+
 void Schedule::want(int day) {
+    if (group_.empty()) return;
     const int mon = mondayOf(day);
     const auto it = weeks_.find(mon);
     if (loading_[mon] || (it != weeks_.end() && time(nullptr) - it->second.at < 6 * 3600)) return;
@@ -231,26 +293,26 @@ void Schedule::want(int day) {
     civil(mon, y, m, d);
     wchar_t path[160];
     swprintf_s(path, L"/raspisanie/grup/%.20s/%02d.%02d.%d/", group_.c_str(), d, m, y);
-    struct Job { std::weak_ptr<Schedule> me; Host* host; std::wstring path; int mon; };
-    auto* job = new Job{weak_from_this(), &host_, path, mon};
+    struct Job { std::weak_ptr<Schedule> me; Host* host; std::wstring path, group; int mon; };
+    auto* job = new Job{weak_from_this(), &host_, path, group_, mon};
     const auto work = [](PTP_CALLBACK_INSTANCE, void* c) {
         std::unique_ptr<Job> j((Job*)c);
         std::string html;
         auto w = std::make_shared<Week>();
         const bool ok = download(j->path, html) && parse(html, *w);
         w->at = time(nullptr);
-        j->host->post([me = j->me, w, ok, mon = j->mon] {
+        j->host->post([me = j->me, w, ok, mon = j->mon, group = j->group] {
             auto s = me.lock();
-            if (!s) return;
+            if (!s || s->group_ != group) return;  // пока грузилось, группу сменили
             s->loading_[mon] = false;
             if (ok) {
                 s->weeks_[mon] = *w;
                 s->failed_.erase(mon);
                 std::erase_if(s->weeks_, [](auto& p) { return p.first < mondayOf(today()) - 14; });
                 s->save();
+                if (auto& c = s->host_.cfg(); c.groupName.empty() && !w->title.empty()) { c.groupName = w->title; c.saveGroup(); }
             } else s->failed_[mon] = GetTickCount64();
-            const auto copy = s->listeners_;
-            for (auto& l : copy) l.second();
+            s->notify();
         });
     };
     if (!TrySubmitThreadpoolCallback(work, job, nullptr)) { delete job; loading_[mon] = false; }
