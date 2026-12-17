@@ -569,7 +569,7 @@ private:
     void showMenu() {
         if (menu_) return;
         menu_ = true;
-        enum { HOVER = 1, BARS, FULLSCR, VIDEO, ONLYYA, HIDE, AUTORUN, EDIT, RELOAD, QUIT, SCALE = 100, MON = 300 };
+        enum { HOVER = 1, BARS, FULLSCR, VIDEO, ONLYYA, CLIPS, HIDE, AUTORUN, EDIT, RELOAD, QUIT, SCALE = 100, MON = 300 };
         HMENU m = CreatePopupMenu(), sz = CreatePopupMenu(), mn = CreatePopupMenu();
         auto add = [](HMENU h, int id, const std::wstring& t, bool on = false) { AppendMenuW(h, MF_STRING | (on ? MF_CHECKED : 0), id, t.c_str()); };
         for (int s : {85, 100, 115, 130, 150}) add(sz, SCALE + s - 85, std::to_wstring(s) + L"%", cfg_.scale == s);
@@ -590,6 +590,7 @@ private:
         add(m, HOVER, L"Раскрывать при наведении", cfg_.hover);
         add(m, BARS, L"Живой эквалайзер", cfg_.bars);
         add(m, ONLYYA, L"Только приложение Яндекс Музыка", cfg_.onlyYandex);
+        add(m, CLIPS, L"Помнить скопированное", cfg_.clips);
         add(m, FULLSCR, L"Прятаться в полном экране", cfg_.hideFullscreen);
         add(m, VIDEO, L"Оставаться поверх видео", cfg_.overVideo);
         AppendMenuW(m, MF_POPUP, (UINT_PTR)sz, L"Размер");
@@ -612,6 +613,7 @@ private:
         else if (id == HOVER) cfg_.hover = !cfg_.hover;
         else if (id == BARS) cfg_.bars = !cfg_.bars;
         else if (id == ONLYYA) cfg_.onlyYandex = !cfg_.onlyYandex;
+        else if (id == CLIPS) cfg_.clips = !cfg_.clips;
         else if (id == FULLSCR) cfg_.hideFullscreen = !cfg_.hideFullscreen;
         else if (id == VIDEO) cfg_.overVideo = !cfg_.overVideo;
         else if (id == AUTORUN) { setAutostart(!autostartEnabled()); save = false; }

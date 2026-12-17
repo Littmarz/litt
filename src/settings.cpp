@@ -86,11 +86,11 @@ void Settings::load() {
     if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES)
         writeUtf16(path,
             L"; Настройки Litt. После правки: значок в трее -> Перечитать настройки.\r\n"
-            L"[island]\r\nhover=1\r\nbars=1\r\nhideFullscreen=1\r\noverVideo=1\r\nonlyYandex=0\r\nscale=100\r\n"
+            L"[island]\r\nhover=1\r\nbars=1\r\nhideFullscreen=1\r\noverVideo=1\r\nclips=1\r\nonlyYandex=0\r\nscale=100\r\n"
             L"; 1 - рисовать видеокартой: больше памяти, выгоды обычно нет\r\ngpu=0\r\n"
             L"; отступ от верхнего края и сдвиг от центра (минус - влево)\r\ntop=6\r\noffset=0\r\n"
             L"; пусто - основной монитор, иначе имя вида \\\\.\\DISPLAY1\r\nmonitor=\r\n"
-            L"; порядок блоков сверху вниз, лишнее можно убрать\r\nblocks=clock,player,volume,launcher,lessons,labs\r\n"
+            L"; порядок блоков сверху вниз, лишнее можно убрать\r\nblocks=clock,player,volume,launcher,lessons,labs,clipboard\r\nseen=clipboard\r\n"
             L"; расписание: проще выбрать в самом острове, вкладка «пары»; подгруппа 0 - обе\r\nsource=\r\ncalendar=\r\ngroup=\r\ngroupName=\r\nsubgroup=0\r\n\r\n"
             L"; быстрый запуск: ярлыки, программы, папки или ссылки, до 8 штук\r\n[launch]\r\n" + defaultLaunch());
     auto num = [&](const wchar_t* k, int d) { return (int)GetPrivateProfileIntW(L"island", k, d, path.c_str()); };
@@ -109,6 +109,16 @@ void Settings::load() {
     offset = num(L"offset", 0);
     monitor = str(L"island", L"monitor", L"");
     std::wstring order = str(L"island", L"blocks", L"clock,player,volume,launcher,lessons,labs");
+    // Блоки новых версий дописываем в старый файл один раз: если потом убрать их из blocks, они не вернутся.
+    std::wstring seen = str(L"island", L"seen", L"");
+    for (const std::wstring n : {L"clipboard"}) {
+        const auto old = split(seen, L','), have = split(order, L',');
+        if (std::find(old.begin(), old.end(), n) != old.end()) continue;
+        if (std::find(have.begin(), have.end(), n) == have.end()) order += L"," + n;
+        seen += (seen.empty() ? L"" : L",") + n;
+        WritePrivateProfileStringW(L"island", L"blocks", order.c_str(), path.c_str());
+        WritePrivateProfileStringW(L"island", L"seen", seen.c_str(), path.c_str());
+    }
     group = str(L"island", L"group", L"");
     std::erase_if(group, [](wchar_t c) { return !iswdigit(c); });
     source = str(L"island", L"source", L"");
@@ -116,6 +126,7 @@ void Settings::load() {
     calendar = str(L"island", L"calendar", L"");
     groupName = str(L"island", L"groupName", L"");
     subgroup = num(L"subgroup", 0);
+    clips = num(L"clips", 1) != 0;
     overVideo = num(L"overVideo", 1) != 0;
     blocks = split(order, L',');
     launch.clear();
@@ -130,6 +141,7 @@ void Settings::save() {
     put(L"hover", hover ? L"1" : L"0");
     put(L"bars", bars ? L"1" : L"0");
     put(L"hideFullscreen", hideFullscreen ? L"1" : L"0");
+    put(L"clips", clips ? L"1" : L"0");
     put(L"overVideo", overVideo ? L"1" : L"0");
     put(L"onlyYandex", onlyYandex ? L"1" : L"0");
     put(L"scale", std::to_wstring(scale));
