@@ -57,7 +57,7 @@ public:
             return;
         }
         // Мягкий свет от обложки позади плеера.
-        const Rect gr{r.left - 16, r.top - 40, r.right + 16, r.bottom + 40};
+        const Rect gr{r.left - 16, r.top - 72, r.right + 16, r.bottom + 40};
         const float t = smooth(trans_);
         g.glow(old_.glowBmp(g), gr, a * .42f * (1 - t));
         g.glow(cur_.glowBmp(g), gr, a * .42f * t * smooth(cur_.fade));
