@@ -13,11 +13,16 @@ struct Host {
     virtual Gfx& gfx() = 0;
     virtual const Settings& cfg() = 0;
     virtual bool isOpen() = 0;
+    virtual bool quiet() = 0;      // поверх видео: никаких постоянных анимаций
     virtual void animate() = 0;    // перерисовать и крутить кадры, пока step() возвращает true
     virtual void invalidate(Rect r) = 0;  // перерисовать один раз только этот кусочек (дешевле animate)
     virtual void relayout() = 0;   // изменились размеры блока или чипа
     virtual void toast(float width, int ms, std::function<void(Rect, float alpha)> draw) = 0;  // ненадолго расширить остров
     virtual void post(std::function<void()> fn) = 0;
+    // Ввод текста. Единственный случай, когда остров берёт фокус; после Enter или Esc фокус возвращается.
+    virtual void input(void* owner, std::wstring hint, std::function<void(const std::wstring&)> done) = 0;
+    virtual bool typing(void* owner) = 0;
+    virtual void drawInput(Rect r, float size, float alpha) = 0;
 };
 
 // Область, реагирующая на мышь. hover и press (0..1) анимируются сами.
@@ -34,6 +39,8 @@ struct Block {
     explicit Block(Host& h) : host(h) {}
     virtual ~Block() = default;
 
+    virtual const wchar_t* page() { return L"плеер"; }  // вкладка в раскрытом виде, пусто - на всех
+    virtual void pageClosed() {}            // ушли с вкладки или остров свернулся
     virtual void start() {}                 // подписаться на события (запуск и пробуждение)
     virtual void stop() {}                  // отписаться от всего (сон и выход)
     virtual void releaseGfx() {}            // выбросить картинки видеокарты

@@ -23,6 +23,9 @@ struct MediaState {
     }
 };
 
+// Разовый вопрос: играет ли сейчас что-то этот браузер (exe в нижнем регистре). Ответ приходит из фонового потока.
+void browserPlaying(const std::wstring& exe, std::function<void(bool)> answer);
+
 class Media {
 public:
     using Callback = std::function<void(const MediaState&)>;

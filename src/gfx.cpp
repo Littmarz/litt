@@ -176,7 +176,7 @@ void Gfx::glow(ID2D1Bitmap1* b, Rect r, float alpha) {
     ComPtr<ID2D1RadialGradientBrush> mask;
     if (FAILED(dc_->CreateGradientStopCollection(st, 2, &col))) return;
     dc_->CreateRadialGradientBrush(D2D1::RadialGradientBrushProperties({r.left + height(r) * .35f, r.top + height(r) * .35f}, {0, 0},
-                                   width(r) * .9f, height(r) * .95f), col.Get(), &mask);
+                                   width(r) * .85f, height(r) * .64f), col.Get(), &mask);
     if (!mask) return;
     dc_->PushLayer(D2D1::LayerParameters(r, nullptr, D2D1_ANTIALIAS_MODE_ALIASED, D2D1::Matrix3x2F::Identity(), 1.f, mask.Get()), nullptr);
     dc_->DrawBitmap(b, r, 1.f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
@@ -223,7 +223,16 @@ void Gfx::icon(Icon i, float cx, float cy, float size, ColorF c) {
         s->EndFigure(D2D1_FIGURE_END_OPEN); s->Close();
         dc_->DrawGeometry(g.Get(), brush(c), 1.7f * u, round_.Get());
     };
+    auto path = [&](std::initializer_list<D2D1_POINT_2F> p) {
+        for (auto a = p.begin(), b = a + 1; b != p.end(); ++a, ++b) dc_->DrawLine(*a, *b, brush(c), 2.f * u, round_.Get());
+    };
     switch (i) {
+    case Icon::Left: path({P(14, 7), P(9, 12), P(14, 17)}); break;
+    case Icon::Right: path({P(10, 7), P(15, 12), P(10, 17)}); break;
+    case Icon::Plus: path({P(12, 6), P(12, 18)}); path({P(6, 12), P(18, 12)}); break;
+    case Icon::Minus: path({P(6, 12), P(18, 12)}); break;
+    case Icon::Cross: path({P(7, 7), P(17, 17)}); path({P(17, 7), P(7, 17)}); break;
+    case Icon::Check: path({P(6, 12.5f), P(10.5f, 17), P(18, 8)}); break;
     case Icon::Play: poly({P(8, 5.5f), P(19, 12), P(8, 18.5f)}); break;
     case Icon::Pause: R(6.5f, 5, 4, 14, 1.4f); R(13.5f, 5, 4, 14, 1.4f); break;
     case Icon::Next: poly({P(6, 6.5f), P(14.5f, 12), P(6, 17.5f)}); R(16.5f, 5.7f, 2.4f, 12.6f, 1.1f); break;

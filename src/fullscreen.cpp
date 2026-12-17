@@ -30,10 +30,23 @@ static BOOL CALLBACK visit(HWND h, LPARAM lp) {
     return FALSE;                   // первое окно, закрывшее рабочую область, решает всё
 }
 
-bool fullscreenOn(HMONITOR mon, std::wstring* who) {
+HWND fullscreenOn(HMONITOR mon) {
     Scan s{mon, {sizeof(MONITORINFO)}, GetCurrentProcessId(), nullptr};
-    if (!GetMonitorInfoW(mon, &s.mi)) return false;
+    if (!GetMonitorInfoW(mon, &s.mi)) return nullptr;
     EnumWindows(visit, (LPARAM)&s);
-    if (s.hit && who) { wchar_t b[128] = L""; GetClassNameW(s.hit, b, 128); *who = b; }
-    return s.hit != nullptr;
+    return s.hit;
+}
+
+FullKind fullscreenKind(HWND h, std::wstring& exe) {
+    DWORD pid = 0, n = MAX_PATH;
+    GetWindowThreadProcessId(h, &pid);
+    wchar_t b[MAX_PATH] = L"";
+    if (HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) { QueryFullProcessImageNameW(p, 0, b, &n); CloseHandle(p); }
+    exe = b;
+    exe = exe.substr(exe.find_last_of(L'\\') + 1);
+    CharLowerW(exe.data());
+    for (auto x : {L"chrome.exe", L"msedge.exe", L"firefox.exe", L"browser.exe", L"opera.exe", L"brave.exe", L"vivaldi.exe"}) if (exe == x) return FullKind::Browser;
+    for (auto x : {L"vlc.exe", L"mpc-hc64.exe", L"mpc-hc.exe", L"mpc-be64.exe", L"mpv.exe", L"potplayermini64.exe", L"potplayer64.exe", L"potplayermini.exe",
+                   L"kmplayer64.exe", L"wmplayer.exe", L"microsoft.media.player.exe", L"video.ui.exe", L"smplayer.exe"}) if (exe == x) return FullKind::VideoPlayer;
+    return FullKind::Game;
 }

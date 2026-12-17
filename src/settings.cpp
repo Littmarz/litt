@@ -9,6 +9,31 @@ std::wstring exeDir() {
     return s.substr(0, s.find_last_of(L'\\'));
 }
 
+std::wstring dataFile(const wchar_t* name) {
+    const std::wstring dir = exeDir() + L"\\data";
+    CreateDirectoryW(dir.c_str(), nullptr);
+    return dir + L"\\" + name;
+}
+bool writeFile(const std::wstring& path, const std::string& text) {
+    const std::wstring tmp = path + L".tmp";
+    HANDLE f = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    DWORD n = 0;
+    const bool ok = WriteFile(f, text.data(), (DWORD)text.size(), &n, nullptr) && n == text.size();
+    CloseHandle(f);
+    return ok && MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
+}
+std::string narrow(const std::wstring& s) {
+    std::string r(WideCharToMultiByte(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0, nullptr, nullptr), 0);
+    WideCharToMultiByte(CP_UTF8, 0, s.data(), (int)s.size(), r.data(), (int)r.size(), nullptr, nullptr);
+    return r;
+}
+std::wstring wide(const std::string& s) {
+    std::wstring r(MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0), 0);
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), r.data(), (int)r.size());
+    return r;
+}
+
 static std::vector<std::wstring> split(const std::wstring& s, wchar_t sep) {
     std::vector<std::wstring> out;
     std::wstring cur;
@@ -61,11 +86,12 @@ void Settings::load() {
     if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES)
         writeUtf16(path,
             L"; Настройки острова. После правки: значок в трее -> Перечитать настройки.\r\n"
-            L"[island]\r\nhover=1\r\nbars=1\r\nhideFullscreen=1\r\nonlyYandex=0\r\nscale=100\r\n"
+            L"[island]\r\nhover=1\r\nbars=1\r\nhideFullscreen=1\r\noverVideo=1\r\nonlyYandex=0\r\nscale=100\r\n"
             L"; 1 - рисовать видеокартой: больше памяти, выгоды обычно нет\r\ngpu=0\r\n"
             L"; отступ от верхнего края и сдвиг от центра (минус - влево)\r\ntop=6\r\noffset=0\r\n"
             L"; пусто - основной монитор, иначе имя вида \\\\.\\DISPLAY1\r\nmonitor=\r\n"
-            L"; порядок блоков сверху вниз, лишнее можно убрать\r\nblocks=clock,player,volume,launcher\r\n\r\n"
+            L"; порядок блоков сверху вниз, лишнее можно убрать\r\nblocks=clock,player,volume,launcher,lessons,labs\r\n"
+            L"; расписание ИРНИТУ: номер группы из адреса страницы и подгруппа (0 - обе)\r\ngroup=478238\r\nsubgroup=1\r\n\r\n"
             L"; быстрый запуск: ярлыки, программы, папки или ссылки, до 8 штук\r\n[launch]\r\n" + defaultLaunch());
     auto num = [&](const wchar_t* k, int d) { return (int)GetPrivateProfileIntW(L"island", k, d, path.c_str()); };
     auto str = [&](const wchar_t* sec, const wchar_t* k, const wchar_t* d) {
@@ -82,7 +108,19 @@ void Settings::load() {
     top = std::clamp(num(L"top", 6), 0, 400);
     offset = num(L"offset", 0);
     monitor = str(L"island", L"monitor", L"");
-    blocks = split(str(L"island", L"blocks", L"clock,player,volume,launcher"), L',');
+    std::wstring order = str(L"island", L"blocks", L"clock,player,volume,launcher,lessons,labs");
+    group = str(L"island", L"group", L"");
+    if (group.empty()) {  // файл от первой версии: дописываем новые блоки один раз
+        group = L"478238";
+        order += L",lessons,labs";
+        WritePrivateProfileStringW(L"island", L"blocks", order.c_str(), path.c_str());
+        WritePrivateProfileStringW(L"island", L"group", group.c_str(), path.c_str());
+        WritePrivateProfileStringW(L"island", L"subgroup", L"1", path.c_str());
+    }
+    std::erase_if(group, [](wchar_t c) { return !iswdigit(c); });
+    subgroup = num(L"subgroup", 1);
+    overVideo = num(L"overVideo", 1) != 0;
+    blocks = split(order, L',');
     launch.clear();
     for (int i = 1; i <= 8; ++i) {
         auto s = str(L"launch", std::to_wstring(i).c_str(), L"");
@@ -95,6 +133,7 @@ void Settings::save() {
     put(L"hover", hover ? L"1" : L"0");
     put(L"bars", bars ? L"1" : L"0");
     put(L"hideFullscreen", hideFullscreen ? L"1" : L"0");
+    put(L"overVideo", overVideo ? L"1" : L"0");
     put(L"onlyYandex", onlyYandex ? L"1" : L"0");
     put(L"scale", std::to_wstring(scale));
     put(L"monitor", monitor);

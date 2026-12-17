@@ -59,11 +59,11 @@ public:
         // Мягкий свет от обложки позади плеера.
         const Rect gr{r.left - 16, r.top - 40, r.right + 16, r.bottom + 40};
         const float t = smooth(trans_);
-        g.glow(old_.glowBmp(g), gr, a * .34f * (1 - t));
-        g.glow(cur_.glowBmp(g), gr, a * .34f * t * smooth(cur_.fade));
+        g.glow(old_.glowBmp(g), gr, a * .42f * (1 - t));
+        g.glow(cur_.glowBmp(g), gr, a * .42f * t * smooth(cur_.fade));
 
-        drawTrack(old_, r, a * (1 - t), -dir_ * 22 * t, 1 - .12f * t);
-        drawTrack(cur_, r, a * t, dir_ * 22 * (1 - t), .88f + .12f * t);
+        drawTrack(old_, r, a * clamp01(1 - t * 2.2f), -dir_ * 22 * t, 1 - .12f * t);
+        drawTrack(cur_, r, a * clamp01(t * 1.6f - .6f), dir_ * 22 * (1 - t), .88f + .12f * t);
 
         for (int i : {kPrev, kNext}) {
             auto& z = zones[i];
@@ -101,7 +101,7 @@ public:
         if (s == Side::Left) { cover(cur_, rectWH(r.left, cy - 11, 22, 22), 7, a); return; }
         barsRect_ = {r.right - 22, r.top + 5, r.right + 1, r.bottom - 5};
         for (int i = 0; i < 4; ++i) {
-            const float h = 3 + 12 * (m_.playing ? bar_[i] : 0.f), x = r.right - 20 + i * 5.f;
+            const float still[4] = {.35f, .75f, .5f, .25f}, h = 3 + 12 * (!m_.playing ? 0.f : host.quiet() ? still[i] : bar_[i]), x = r.right - 20 + i * 5.f;
             g.fill({x, cy - h / 2, x + 3, cy + h / 2}, 1.5f, fade(m_.playing ? theme::accent : theme::dim, a));
         }
     }
@@ -119,7 +119,7 @@ public:
             const double p = m_.now();  // ровно к смене секунды на счётчике
             return (UINT)((1 - (p - std::floor(p))) * 1000 / m_.rate) + 10;
         }
-        if (m_.playing) return host.cfg().bars ? 70u : 0u;
+        if (m_.playing) return host.cfg().bars && !host.quiet() ? 70u : 0u;
         const ULONGLONG idle = GetTickCount64() - paused_;
         return idle < kHideAfter ? (UINT)(kHideAfter - idle) + 20 : 0;
     }
@@ -214,7 +214,7 @@ private:
         auto& g = host.gfx();
         const std::wstring t = cur_.title, ar = cur_.artist;
         const float tw = g.textWidth(t, 12.5f, theme::ui, 600), aw = ar.empty() ? 0 : g.textWidth(ar, 12.5f);
-        const float w = std::clamp(tw + aw + 60, 170.f, 380.f);
+        const float w = std::clamp(tw + aw + 60, 130.f, 380.f);
         host.toast(w, 3200, [this, t, ar, tw](Rect r, float a) {
             auto& g = host.gfx();
             cover(cur_, rectWH(r.left + 5, (r.top + r.bottom) / 2 - 11, 22, 22), 7, a);

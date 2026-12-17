@@ -72,6 +72,8 @@ static std::shared_ptr<Art> decode(wss::IRandomAccessStreamReference const& ref,
             a->glow[(y * k + x) * 4 + c] = (BYTE)(sum / 9);
         }
     }
+    // Прозрачность по яркости: тёмные места обложки не затемняют фон, а просто не светят.
+    for (size_t i = 0; i < a->glow.size(); i += 4) a->glow[i + 3] = std::max({a->glow[i], a->glow[i + 1], a->glow[i + 2]});
     return a;
 }
 
@@ -235,3 +237,25 @@ void Media::toggle() { p_->command([](Session& s) { s.TryTogglePlayPauseAsync();
 void Media::next() { p_->command([](Session& s) { s.TrySkipNextAsync(); }); }
 void Media::prev() { p_->command([](Session& s) { s.TrySkipPreviousAsync(); }); }
 void Media::seek(double sec) { p_->command([=](Session& s) { s.TryChangePlaybackPositionAsync((int64_t)(sec * 1e7)); }); }
+
+void browserPlaying(const std::wstring& exe, std::function<void(bool)> answer) {
+    struct Job { std::wstring exe; std::function<void(bool)> fn; };
+    auto* job = new Job{exe, std::move(answer)};
+    const auto work = [](PTP_CALLBACK_INSTANCE, void* c) {
+        std::unique_ptr<Job> j((Job*)c);
+        bool yes = false;
+        try {
+            for (auto const& s : await(Manager::RequestAsync()).GetSessions()) {
+                std::wstring id{s.SourceAppUserModelId()};
+                CharLowerW(id.data());
+                auto has = [&](const wchar_t* x) { return id.find(x) != std::wstring::npos; };
+                const std::wstring& e = j->exe;
+                const bool mine = e == L"msedge.exe" ? has(L"edge") : e == L"firefox.exe" ? has(L"firefox") || has(L"308046b0af4a39cb")
+                                : e == L"browser.exe" ? has(L"yandex") && !has(L"desktop.music") : has(e.substr(0, e.find(L'.')).c_str());
+                if (mine && s.GetPlaybackInfo().PlaybackStatus() == Status::Playing) yes = true;
+            }
+        } catch (...) {}
+        j->fn(yes);
+    };
+    if (!TrySubmitThreadpoolCallback(work, job, nullptr)) { job->fn(false); delete job; }
+}

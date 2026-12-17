@@ -9,10 +9,13 @@ struct Settings {
     bool onlyYandex = false;  // показывать только приложение Яндекс Музыка
     bool gpu = false;         // рисовать видеокартой вместо процессора (больше памяти)
     int scale = 100;          // размер в процентах
+    bool overVideo = true;    // поверх полноэкранного видео остаётся свёрнутый вид
+    std::wstring group = L"478238";  // номер группы из адреса расписания ИРНИТУ
+    int subgroup = 1;         // 0 - показывать обе подгруппы
     int top = 6;              // отступ сверху
     int offset = 0;           // сдвиг от центра по горизонтали
     std::wstring monitor;     // имя вида \\.\DISPLAY1, пусто - основной
-    std::vector<std::wstring> blocks{L"clock", L"player", L"volume", L"launcher"};
+    std::vector<std::wstring> blocks{L"clock", L"player", L"volume", L"launcher", L"lessons", L"labs"};
     std::vector<std::wstring> launch;
 
     std::wstring path;
@@ -21,5 +24,9 @@ struct Settings {
 };
 
 std::wstring exeDir();
+std::wstring dataFile(const wchar_t* name);            // путь в папке data рядом с программой
+bool writeFile(const std::wstring& path, const std::string& text);  // через временный файл, чтобы не испортить при сбое
+std::string narrow(const std::wstring& s);             // UTF-16 -> UTF-8
+std::wstring wide(const std::string& s);
 bool autostartEnabled();
 void setAutostart(bool on);

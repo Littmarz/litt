@@ -3,7 +3,7 @@
 #include "common.h"
 
 enum class Align { Left, Center, Right };
-enum class Icon { Play, Pause, Next, Prev, Volume, VolumeLow, Mute, Bolt, Note };
+enum class Icon { Play, Pause, Next, Prev, Volume, VolumeLow, Mute, Bolt, Note, Left, Right, Plus, Minus, Cross, Check };
 
 class Gfx {
 public:

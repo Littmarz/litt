@@ -4,6 +4,7 @@
 class ClockBlock : public Block {
 public:
     using Block::Block;
+    const wchar_t* page() override { return L""; }
     void start() override { readPower(false); }
     void powerChanged() override { readPower(true); }
 

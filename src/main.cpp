@@ -1,6 +1,7 @@
 // Остров: окна, цикл кадров, сон, трей. Содержимое живёт в blocks/.
 #include "block.h"
 #include "fullscreen.h"
+#include "media.h"
 #include <mutex>
 #include <shellscalingapi.h>
 #include <wtsapi32.h>
@@ -8,11 +9,11 @@
 std::map<std::wstring, BlockFactory>& blockRegistry() { static std::map<std::wstring, BlockFactory> r; return r; }
 
 namespace {
-constexpr float kPanelW = 384, kPadX = 16, kPadY = 12, kGap = 4, kPillH = 32;
+constexpr float kPanelW = 384, kPadX = 16, kPadY = 12, kGap = 4, kPillH = 32, kTabsH = 26;
 constexpr float kCanvasW = 480, kMargin = 26;                       // поле холста под тень и отскок
 constexpr UINT WM_POST = WM_APP + 1, WM_TRAY = WM_APP + 2, WM_BAR = WM_APP + 3, WM_SHOWUP = WM_APP + 4,
                WM_PIN = WM_APP + 5;                                // для проверок: держать раскрытым без мыши
-enum { T_TICK = 1, T_OPEN, T_CLOSE, T_TOAST, T_CHECK1, T_CHECK2 };
+enum { T_TICK = 1, T_OPEN, T_CLOSE, T_TOAST, T_CHECK1, T_CHECK2, T_CHECK3 };
 enum : unsigned { S_FULLSCREEN = 1, S_HIDDEN = 2, S_DISPLAY = 4, S_LOCKED = 8 };
 const wchar_t* kClass = L"LittmarzIslandView";
 const wchar_t* kPadClass = L"LittmarzIslandPad";
@@ -24,6 +25,27 @@ public:
     Gfx& gfx() override { return gfx_; }
     const Settings& cfg() override { return cfg_; }
     bool isOpen() override { return open_; }
+    bool quiet() override { return video_; }
+    void input(void* owner, std::wstring hint, std::function<void(const std::wstring&)> done) override {
+        typer_ = owner; hint_ = std::move(hint); typed_.clear(); typeDone_ = std::move(done);
+        before_ = GetForegroundWindow();
+        SetForegroundWindow(pad_);
+        SetFocus(pad_);
+        animate();
+    }
+    bool typing(void* owner) override { return typer_ && typer_ == owner; }
+    void drawInput(Rect r, float size, float a) override {
+        const float w = std::min(gfx_.textWidth(typed_, size), width(r) - 6);
+        // Длинный текст прижимаем вправо, чтобы был виден конец.
+        if (typed_.empty()) gfx_.text(hint_, {r.left + 5, r.top, r.right, r.bottom}, size, fade(theme::faint, a));
+        else if (gfx_.textWidth(typed_, size) > width(r) - 6) {
+            std::wstring tail = typed_;
+            while (tail.size() > 1 && gfx_.textWidth(tail, size) > width(r) - 6) tail.erase(0, 1);
+            gfx_.text(tail, r, size, fade(theme::text, a));
+        } else gfx_.text(typed_, r, size, fade(theme::text, a));
+        const float cy = (r.top + r.bottom) / 2;
+        gfx_.fill({r.left + w + 1, cy - size * .65f, r.left + w + 2.5f, cy + size * .65f}, .7f, fade(theme::accent, a));
+    }
     void animate() override { moving_ = true; }
     void invalidate(Rect r) override {
         if (!part_) { dirty_ = r; part_ = true; return; }
@@ -63,6 +85,19 @@ private:
     float toastW_ = 0, toastA_ = 0;
     unsigned sleep_ = 0;
     Zone* drag_ = nullptr;
+    std::vector<std::wstring> pages_;   // вкладки раскрытого вида
+    std::vector<Zone> tabs_;
+    size_t page_ = 0;
+    float pageT_ = 1, tabX_ = 0;        // появление вкладки и положение подсветки
+    int pageDir_ = 1;
+    ULONGLONG closedAt_ = 0;
+    UINT closeDelay_ = 320;
+    HWND full_ = nullptr;               // полноэкранное окно на мониторе острова
+    bool video_ = false, asking_ = false;
+    void* typer_ = nullptr;             // кто сейчас принимает текст
+    std::wstring typed_, hint_;
+    std::function<void(const std::wstring&)> typeDone_;
+    HWND before_ = nullptr;             // кому вернуть фокус
     LARGE_INTEGER freq_{}, last_{};
     ULONGLONG frames_ = 0;
     ULONGLONG animFrames_ = 0, animStart_ = 0;
@@ -120,22 +155,61 @@ private:
     }
     static float radius(float h) { return std::min(h / 2, 26.f); }
 
+    bool onPage(Block& b) const { return !*b.page() || (page_ < pages_.size() && pages_[page_] == b.page()); }
+    // Обходит видимые блоки сверху вниз: общие, полоса вкладок, блоки вкладки. Возвращает нижний край.
+    template <class F> float eachPanel(F f) {
+        const float x = (kCanvasW - kPanelW) / 2 + kPadX, w = kPanelW - kPadX * 2;
+        float y = cfg_.top + kPadY;
+        for (int common = 1; common >= 0; --common) {
+            for (auto& b : blocks_) {
+                if (!onPage(*b) || !*b->page() != !!common) continue;
+                const float h = b->panelHeight();
+                if (h <= 0) continue;
+                f(*b, rectWH(x, y, w, h));
+                y += h + kGap;
+            }
+            if (common && pages_.size() > 1) {
+                const float tw = w / pages_.size();
+                for (size_t i = 0; i < tabs_.size(); ++i) tabs_[i].r = rectWH(x + i * tw, y + 1, tw, kTabsH - 4);
+                y += kTabsH + kGap;
+            }
+        }
+        return y - kGap;
+    }
+    template <class F> void eachZone(F f) {
+        for (auto& z : tabs_) f(z);
+        for (auto& b : blocks_) for (auto& z : b->zones) f(z);
+    }
+    void setPage(size_t i) {
+        if (i == page_ || i >= pages_.size()) return;
+        endInput(false);
+        for (auto& b : blocks_) if (*b->page() && onPage(*b)) b->pageClosed();
+        pageDir_ = i > page_ ? 1 : -1;
+        page_ = i;
+        pageT_ = 0;
+        for (auto& b : blocks_) for (auto& z : b->zones) z.over = z.down = false;
+        relayout();
+    }
+    void endInput(bool ok) {
+        if (!typer_) return;
+        typer_ = nullptr;
+        auto fn = std::move(typeDone_);
+        typeDone_ = nullptr;
+        if (GetForegroundWindow() == pad_ && IsWindow(before_)) SetForegroundWindow(before_);
+        if (ok && fn && !typed_.empty()) fn(typed_);
+        if (open_ && !tracking_) SetTimer(view_, T_CLOSE, 1200, nullptr);
+        animate();
+    }
+
     void layout() {
         layoutDirty_ = false;
-        const float x = (kCanvasW - kPanelW) / 2 + kPadX;
-        float y = cfg_.top + kPadY;
-        for (auto& b : blocks_) {
-            const float h = b->panelHeight();
-            if (h <= 0) continue;
-            b->layout(rectWH(x, y, kPanelW - kPadX * 2, h));
-            y += h + kGap;
-        }
-        panelH_ = y - kGap + kPadY - cfg_.top;
+        panelH_ = eachPanel([](Block& b, Rect r) { b.layout(r); }) + kPadY - cfg_.top;
         // Панель стала выше холста (добавили блок) - холст подрастает.
         if (const float need = cfg_.top + panelH_ + kMargin; need > canvasH_) { canvasH_ = need; place(); rebuildGfx(); }
         float cw = 20;
         for (auto& b : blocks_) for (Side s : {Side::Left, Side::Center, Side::Right}) cw += b->chipWidth(s);
         const float tw = open_ ? kPanelW : toastOn_ ? toastW_ : cw, th = open_ ? panelH_ : kPillH;
+        if (open_ && th < h_.target - 1 && tracking_) closeDelay_ = 2500;  // панель сжалась под курсором: не торопимся закрывать
         if (tw != w_.target || th != h_.target) { w_.target = tw; h_.target = th; movePad(); }
         moving_ = true;
     }
@@ -148,26 +222,35 @@ private:
         mv |= y_.step(dt, .5f, .72f);
         mv |= approach(o_, open_ ? 1.f : 0.f, dt, open_ ? 11.f : 17.f);
         mv |= approach(toastA_, toastOn_ && !open_ ? 1.f : 0.f, dt, 12.f);
-        for (auto& b : blocks_) {
-            mv |= b->step(dt);
-            for (auto& z : b->zones) {
-                mv |= approach(z.hover, z.over && z.on ? 1.f : 0.f, dt, 16);
-                mv |= approach(z.press, z.down ? 1.f : 0.f, dt, z.down ? 30.f : 14.f);
-            }
-        }
+        mv |= approach(pageT_, 1.f, dt, 13.f);
+        mv |= approach(tabX_, (float)page_, dt, 16.f);
+        for (auto& b : blocks_) mv |= b->step(dt);
+        eachZone([&](Zone& z) {
+            mv |= approach(z.hover, z.over && z.on ? 1.f : 0.f, dt, 16);
+            mv |= approach(z.press, z.down ? 1.f : 0.f, dt, z.down ? 30.f : 14.f);
+        });
         return mv;
     }
 
     void drawPanel(float a) {
         const float k = .94f + .06f * o_, cx = kCanvasW / 2;
-        gfx_.dc()->SetTransform(D2D1::Matrix3x2F::Scale(k, k, {cx, (float)cfg_.top}) * D2D1::Matrix3x2F::Translation(0, (1 - o_) * -6 + y_.v));
-        const float x = (kCanvasW - kPanelW) / 2 + kPadX;
-        float y = cfg_.top + kPadY;
-        for (auto& b : blocks_) {
-            const float h = b->panelHeight();
-            if (h <= 0) continue;
-            b->drawPanel(rectWH(x, y, kPanelW - kPadX * 2, h), a);
-            y += h + kGap;
+        const auto base = D2D1::Matrix3x2F::Scale(k, k, {cx, (float)cfg_.top}) * D2D1::Matrix3x2F::Translation(0, (1 - o_) * -6 + y_.v);
+        const float pt = smooth(pageT_);
+        eachPanel([&](Block& b, Rect r) {
+            const bool common = !*b.page();
+            gfx_.dc()->SetTransform(common ? base : D2D1::Matrix3x2F::Translation(pageDir_ * 16 * (1 - pt), 0) * base);
+            b.drawPanel(r, common ? a : a * pt);
+        });
+        gfx_.dc()->SetTransform(base);
+        if (pages_.size() > 1) {
+            const Rect f = tabs_[0].r, l = tabs_.back().r;
+            const float tw = width(f);
+            gfx_.fill({f.left, f.top, l.right, l.bottom}, 8, ColorF(1, 1, 1, .045f * a));
+            gfx_.fill(inflate(rectWH(f.left + tabX_ * tw, f.top, tw, height(f)), -2), 6.5f, ColorF(1, 1, 1, .10f * a));
+            for (size_t i = 0; i < tabs_.size(); ++i) {
+                const float on = clamp01(1 - std::fabs(tabX_ - i));
+                gfx_.text(pages_[i], tabs_[i].r, 11, fade(theme::text, a * lerp(.5f + .25f * tabs_[i].hover, 1.f, on)), Align::Center, theme::mono);
+            }
         }
         gfx_.dc()->SetTransform(D2D1::Matrix3x2F::Identity());
     }
@@ -229,7 +312,7 @@ private:
     }
     void scheduleTick() {        // один ленивый таймер на весь остров, только если он кому-то нужен
         const ULONGLONG now = GetTickCount64();
-        for (auto& b : blocks_) { const UINT t = b->tick(open_); b->due = t ? now + t : 0; }
+        for (auto& b : blocks_) { const UINT t = !open_ || onPage(*b) ? b->tick(open_) : 0; b->due = t ? now + t : 0; }
         armTimer();
     }
     void armTimer() {
@@ -265,6 +348,7 @@ private:
     }
     void goSleep() {
         for (UINT t : {T_TICK, T_OPEN, T_CLOSE, T_TOAST}) KillTimer(view_, t);
+        endInput(false);
         clearMouse();
         if (GetCapture() == pad_) ReleaseCapture();
         open_ = toastOn_ = moving_ = tracking_ = false;
@@ -277,7 +361,7 @@ private:
     }
     void wake() {
         pickMonitor();
-        canvasH_ = cfg_.top + 270.f + kMargin;
+        canvasH_ = cfg_.top + 390.f + kMargin;
         place();
         rebuildGfx();
         for (auto& b : blocks_) b->start();
@@ -292,26 +376,62 @@ private:
         moving_ = true;
     }
     void checkFullscreen() {
-        std::wstring who;
-        const bool fs = cfg_.hideFullscreen && fullscreenOn(mon_, &who);
-        if (fs != !!(sleep_ & S_FULLSCREEN)) { log(L"полный экран: %d %s", fs, who.c_str()); setSleep(S_FULLSCREEN, fs); }
+        const HWND f = cfg_.hideFullscreen ? fullscreenOn(mon_) : nullptr;
+        if (f != full_) { full_ = f; setVideo(false); asking_ = false; }
+        if (!f) { setSleep(S_FULLSCREEN, false); return; }
+        if (video_ || asking_) return;
+        std::wstring exe;
+        const FullKind kind = cfg_.overVideo ? fullscreenKind(f, exe) : FullKind::Game;
+        if (kind == FullKind::Browser) {        // браузер на весь экран: видео или нет, знает медиасессия
+            asking_ = true;
+            browserPlaying(exe, [this, f, exe](bool yes) {
+                post([this, f, exe, yes] {
+                    if (f != full_ || !asking_) return;
+                    asking_ = false;
+                    log(L"полный экран: %s, видео: %d", exe.c_str(), yes);
+                    setVideo(yes);
+                    setSleep(S_FULLSCREEN, !yes);
+                });
+            });
+            return;
+        }
+        if (!(sleep_ & S_FULLSCREEN)) log(L"полный экран: %s", exe.c_str());
+        setVideo(kind == FullKind::VideoPlayer);
+        setSleep(S_FULLSCREEN, kind == FullKind::Game);
+    }
+    void setVideo(bool on) {
+        if (video_ == on) return;
+        video_ = on;
+        if (sleep_) return;
+        if (on) { setOpen(false); SetWindowPos(view_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); movePad(); }
+        relayout();
     }
     void checkSoon() {           // игры меняют размер окна не сразу: проверяем сейчас и ещё дважды, потом тишина
         checkFullscreen();
         SetTimer(view_, T_CHECK1, 400, nullptr);
         SetTimer(view_, T_CHECK2, 2000, nullptr);
+        SetTimer(view_, T_CHECK3, 8000, nullptr);  // видео часто запускают уже после входа в полный экран
     }
     void buildBlocks() {
         for (auto& b : blocks_) b->stop();
         blocks_.clear();
         { std::lock_guard g(qm_); queue_.clear(); }
         drag_ = nullptr;
+        for (size_t i = cfg_.blocks.size(); i-- > 0;)  // одно имя - один блок
+            if (std::find(cfg_.blocks.begin(), cfg_.blocks.begin() + i, cfg_.blocks[i]) != cfg_.blocks.begin() + i) cfg_.blocks.erase(cfg_.blocks.begin() + i);
         for (auto& n : cfg_.blocks)
             if (auto it = blockRegistry().find(n); it != blockRegistry().end()) blocks_.push_back(it->second(*this));
+        pages_.clear();
+        for (auto& b : blocks_)
+            if (*b->page() && std::find(pages_.begin(), pages_.end(), b->page()) == pages_.end()) pages_.push_back(b->page());
+        page_ = 0; tabX_ = 0;
+        tabs_.assign(pages_.size(), {});
+        for (size_t i = 0; i < tabs_.size(); ++i) tabs_[i].click = [this, i] { setPage(i); };
     }
     void reload() {
         cfg_.load();
         if (!sleep_) goSleep();
+        full_ = nullptr; video_ = asking_ = false;
         buildBlocks();
         if (!sleep_) wake();
         checkFullscreen();
@@ -321,12 +441,22 @@ private:
     void setOpen(bool on) {
         if (open_ == on || sleep_) return;
         open_ = on;
-        if (on) { toastOn_ = false; KillTimer(view_, T_TOAST); } else clearMouse();
+        closeDelay_ = 320;
+        if (on) {
+            toastOn_ = false;
+            KillTimer(view_, T_TOAST);
+            if (GetTickCount64() - closedAt_ > 10000 && page_) { page_ = 0; tabX_ = 0; pageT_ = 1; }  // давно закрыт - начинаем с плеера
+        } else {
+            closedAt_ = GetTickCount64();
+            endInput(false);
+            for (auto& b : blocks_) if (onPage(*b)) b->pageClosed();
+            clearMouse();
+        }
         relayout();
     }
     void clearMouse() {
         drag_ = nullptr;
-        for (auto& b : blocks_) for (auto& z : b->zones) z.over = z.down = false;
+        eachZone([](Zone& z) { z.over = z.down = false; });
     }
     D2D1_POINT_2F toCanvas(LPARAM lp) const {
         POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
@@ -335,8 +465,9 @@ private:
     }
     Zone* zoneAt(D2D1_POINT_2F p) {
         if (!open_) return nullptr;
+        for (auto& z : tabs_) if (tabs_.size() > 1 && contains(z.r, p.x, p.y)) return &z;
         for (auto& b : blocks_) {
-            if (b->panelHeight() <= 0) continue;
+            if (!onPage(*b) || b->panelHeight() <= 0) continue;
             for (auto& z : b->zones) if (z.on && contains(z.r, p.x, p.y)) return &z;
         }
         return nullptr;
@@ -352,20 +483,20 @@ private:
                 TRACKMOUSEEVENT t{sizeof t, TME_LEAVE, pad_, 0};
                 tracking_ = TrackMouseEvent(&t);
                 KillTimer(view_, T_CLOSE);
-                if (!open_ && cfg_.hover) SetTimer(view_, T_OPEN, 110, nullptr);
+                if (!open_ && cfg_.hover && !video_) SetTimer(view_, T_OPEN, 110, nullptr);
             }
             const auto p = toCanvas(lp);
             if (drag_) { drag_->drag(frac(*drag_, p.x), false); return 0; }
             Zone* hit = zoneAt(p);
-            for (auto& b : blocks_) for (auto& z : b->zones)
-                if (z.over != (&z == hit)) { z.over = &z == hit; animate(); }
+            closeDelay_ = 320;
+            eachZone([&](Zone& z) { if (z.over != (&z == hit)) { z.over = &z == hit; animate(); } });
             return 0;
         }
         case WM_MOUSELEAVE:
             tracking_ = false;
             KillTimer(view_, T_OPEN);
-            for (auto& b : blocks_) for (auto& z : b->zones) if (z.over) { z.over = false; animate(); }
-            if (open_ && !drag_) SetTimer(view_, T_CLOSE, 320, nullptr);
+            eachZone([&](Zone& z) { if (z.over) { z.over = false; animate(); } });
+            if (open_ && !drag_) SetTimer(view_, T_CLOSE, closeDelay_, nullptr);
             return 0;
         case WM_LBUTTONDOWN: {
             if (!open_) { KillTimer(view_, T_OPEN); setOpen(true); return 0; }
@@ -382,10 +513,10 @@ private:
             const auto p = toCanvas(lp);
             Zone* fire = nullptr;
             if (drag_) { auto* z = drag_; drag_ = nullptr; z->drag(frac(*z, p.x), true); }
-            for (auto& b : blocks_) for (auto& z : b->zones) {
+            eachZone([&](Zone& z) {
                 if (z.down && z.click && z.on && contains(z.r, p.x, p.y)) fire = &z;
                 z.down = false;
-            }
+            });
             if (GetCapture() == pad_) ReleaseCapture();
             animate();
             if (fire) { auto f = fire->click; f(); }
@@ -397,8 +528,27 @@ private:
             if (drag_) { auto* z = drag_; clearMouse(); z->drag(frac(*z, z->r.left), false); animate(); }
             return 0;
         case WM_MOUSEWHEEL:
-            for (auto& b : blocks_) if (b->wheel(GET_WHEEL_DELTA_WPARAM(wp))) break;
+            if (open_) for (auto& b : blocks_) if (onPage(*b) && b->wheel(GET_WHEEL_DELTA_WPARAM(wp))) return 0;
+            for (auto& b : blocks_) if ((!open_ || !onPage(*b)) && std::wstring(b->page()) == L"плеер" && b->wheel(GET_WHEEL_DELTA_WPARAM(wp))) break;
             return 0;
+        case WM_CHAR:
+            if (!typer_) return 0;
+            if (wp == 13) endInput(true);
+            else if (wp == 27) endInput(false);
+            else if (wp == 8) { if (!typed_.empty()) typed_.pop_back(); }
+            else if (wp == 127) typed_.clear();
+            else if (wp == 22) {                // Ctrl+V
+                if (OpenClipboard(pad_)) {
+                    if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) if (auto* t = (const wchar_t*)GlobalLock(h)) {
+                        for (; *t && *t != L'\r' && *t != L'\n' && typed_.size() < 200; ++t) typed_ += *t < 32 ? L' ' : *t;
+                        GlobalUnlock(h);
+                    }
+                    CloseClipboard();
+                }
+            } else if (wp >= 32 && typed_.size() < 200) typed_ += (wchar_t)wp;
+            animate();
+            return 0;
+        case WM_KILLFOCUS: endInput(false); return 0;
         case WM_RBUTTONUP: showMenu(); return 0;
         case WM_PAINT: ValidateRect(pad_, nullptr); return 0;
         }
@@ -418,7 +568,7 @@ private:
     void showMenu() {
         if (menu_) return;
         menu_ = true;
-        enum { HOVER = 1, BARS, FULLSCR, ONLYYA, HIDE, AUTORUN, EDIT, RELOAD, QUIT, SCALE = 100, MON = 300 };
+        enum { HOVER = 1, BARS, FULLSCR, VIDEO, ONLYYA, HIDE, AUTORUN, EDIT, RELOAD, QUIT, SCALE = 100, MON = 300 };
         HMENU m = CreatePopupMenu(), sz = CreatePopupMenu(), mn = CreatePopupMenu();
         auto add = [](HMENU h, int id, const std::wstring& t, bool on = false) { AppendMenuW(h, MF_STRING | (on ? MF_CHECKED : 0), id, t.c_str()); };
         for (int s : {85, 100, 115, 130, 150}) add(sz, SCALE + s - 85, std::to_wstring(s) + L"%", cfg_.scale == s);
@@ -440,6 +590,7 @@ private:
         add(m, BARS, L"Живой эквалайзер", cfg_.bars);
         add(m, ONLYYA, L"Только приложение Яндекс Музыка", cfg_.onlyYandex);
         add(m, FULLSCR, L"Прятаться в полном экране", cfg_.hideFullscreen);
+        add(m, VIDEO, L"Оставаться поверх видео", cfg_.overVideo);
         AppendMenuW(m, MF_POPUP, (UINT_PTR)sz, L"Размер");
         AppendMenuW(m, MF_POPUP, (UINT_PTR)mn, L"Монитор");
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
@@ -461,6 +612,7 @@ private:
         else if (id == BARS) cfg_.bars = !cfg_.bars;
         else if (id == ONLYYA) cfg_.onlyYandex = !cfg_.onlyYandex;
         else if (id == FULLSCR) cfg_.hideFullscreen = !cfg_.hideFullscreen;
+        else if (id == VIDEO) cfg_.overVideo = !cfg_.overVideo;
         else if (id == AUTORUN) { setAutostart(!autostartEnabled()); save = false; }
         else if (id == EDIT) { ShellExecuteW(nullptr, L"open", cfg_.path.c_str(), nullptr, nullptr, SW_SHOWNORMAL); save = false; }
         else if (id == RELOAD) { reload(); save = false; }
@@ -494,10 +646,10 @@ private:
             if (wp == T_OPEN) setOpen(true);
             else if (wp == T_CLOSE) {
                 POINT p; GetCursorPos(&p);
-                if (!menu_ && !pinned_ && WindowFromPoint(p) != pad_) setOpen(false);
+                if (!menu_ && !pinned_ && !typer_ && WindowFromPoint(p) != pad_) setOpen(false);
             }
             else if (wp == T_TOAST) { toastOn_ = false; relayout(); }
-            else if (wp == T_CHECK1 || wp == T_CHECK2) checkFullscreen();
+            else if (wp == T_CHECK1 || wp == T_CHECK2 || wp == T_CHECK3) checkFullscreen();
             return 0;
         case WM_TRAY:
             if (LOWORD(lp) == WM_RBUTTONUP) showMenu();
@@ -506,7 +658,7 @@ private:
         case WM_BAR:
             if (wp == ABN_FULLSCREENAPP) checkSoon();
             return 0;
-        case WM_PIN: pinned_ = wp != 0; setOpen(pinned_); return 0;
+        case WM_PIN: pinned_ = wp != 0; setOpen(pinned_); if (wp) setPage(wp - 1); return 0;
         case WM_SHOWUP: setSleep(S_HIDDEN, false); return 0;
         case WM_DISPLAYCHANGE: case WM_DPICHANGED:
             if (!sleep_) { goSleep(); wake(); } else pickMonitor();
@@ -586,9 +738,10 @@ int App::run(HINSTANCE inst, bool logOn) {
     while (!quit_) {
         if ((!moving_ && !part_) || sleep_) {               // покой: поток спит до следующего события
             if (GetMessageW(&msg, nullptr, 0, 0) <= 0) break;
+            TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        while (!quit_ && PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+        while (!quit_ && PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
         if (quit_ || sleep_) { moving_ = wasMoving = part_ = false; continue; }
         if (moving_) {
             if (!wasMoving) { animFrames_ = frames_; animStart_ = GetTickCount64(); animCpu_ = cpuMs(); }
