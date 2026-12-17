@@ -10,7 +10,9 @@ struct Settings {
     bool gpu = false;         // рисовать видеокартой вместо процессора (больше памяти)
     int scale = 100;          // размер в процентах
     bool overVideo = true;    // поверх полноэкранного видео остаётся свёрнутый вид
-    std::wstring group;       // номер группы из адреса расписания ИРНИТУ, пусто - ещё не выбрана
+    std::wstring source;      // откуда расписание: istu, адрес сайта РУЗ, ical или own (своё); пусто - не выбрано
+    std::wstring calendar;    // ссылка на календарь для ical
+    std::wstring group;       // номер группы на сайте вуза
     std::wstring groupName;   // её название, только для показа
     int subgroup = 0;         // 0 - показывать обе подгруппы
     int top = 6;              // отступ сверху
@@ -22,7 +24,7 @@ struct Settings {
     std::wstring path;
     void load();              // создаёт файл при первом запуске
     void save();
-    void saveGroup();         // только группа и подгруппа
+    void saveGroup();         // только то, что касается расписания
 };
 
 std::wstring exeDir();

@@ -21,6 +21,7 @@ struct Host {
     virtual void post(std::function<void()> fn) = 0;
     // Ввод текста. Единственный случай, когда остров берёт фокус; после Enter или Esc фокус возвращается.
     virtual void input(void* owner, std::wstring hint, std::function<void(const std::wstring&)> done) = 0;
+    virtual void cancelInput(void* owner) = 0;   // бросить ввод, если он начат этим блоком
     virtual bool typing(void* owner) = 0;
     virtual void drawInput(Rect r, float size, float alpha) = 0;
 };

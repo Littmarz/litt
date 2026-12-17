@@ -1,4 +1,4 @@
-#include "schedule.h"
+#include "sources.h"
 #include <cstring>
 #include <ctime>
 #include <fstream>
@@ -191,21 +191,31 @@ std::vector<Schedule::Group> Schedule::parseGroups(const std::string& h, std::ws
     return r;
 }
 
-bool Schedule::download(const std::wstring& path, std::string& out, const std::string& form) {
+bool Schedule::download(const std::wstring& url, std::string& out, const std::string& form) {
+    wchar_t host[256], path[2048], extra[2048];
+    URL_COMPONENTS u{sizeof u};
+    u.lpszHostName = host; u.dwHostNameLength = ARRAYSIZE(host);
+    u.lpszUrlPath = path; u.dwUrlPathLength = ARRAYSIZE(path);
+    u.lpszExtraInfo = extra; u.dwExtraInfoLength = ARRAYSIZE(extra);
+    if (!WinHttpCrackUrl(url.c_str(), 0, 0, &u)) return false;
+    std::wstring full = path;
+    full += extra;
+    if (const size_t p = full.find(L'#'); p != std::wstring::npos) full.resize(p);
+    if (full.empty()) full = L"/";
     struct H { HINTERNET h; ~H() { if (h) WinHttpCloseHandle(h); } };
     H s{WinHttpOpen(L"Mozilla/5.0 (Windows NT 10.0; Win64; x64)", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0)};
     if (!s.h) return false;
     WinHttpSetTimeouts(s.h, 8000, 8000, 10000, 15000);
-    H c{WinHttpConnect(s.h, L"www.istu.edu", INTERNET_DEFAULT_HTTPS_PORT, 0)};
+    H c{WinHttpConnect(s.h, host, u.nPort, 0)};
     if (!c.h) return false;
-    H r{WinHttpOpenRequest(c.h, form.empty() ? L"GET" : L"POST", path.c_str(), nullptr, nullptr, nullptr, WINHTTP_FLAG_SECURE)};
+    H r{WinHttpOpenRequest(c.h, form.empty() ? L"GET" : L"POST", full.c_str(), nullptr, nullptr, nullptr, u.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0)};
     const wchar_t* type = form.empty() ? nullptr : L"Content-Type: application/x-www-form-urlencoded";
     if (!r.h || !WinHttpSendRequest(r.h, type, type ? (DWORD)-1 : 0, (void*)form.data(), (DWORD)form.size(), (DWORD)form.size(), 0) || !WinHttpReceiveResponse(r.h, nullptr)) return false;
     DWORD code = 0, n = sizeof code;
     WinHttpQueryHeaders(r.h, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &code, &n, nullptr);
     if (code != 200) return false;
     std::vector<char> buf(16384);
-    while (WinHttpReadData(r.h, buf.data(), (DWORD)buf.size(), &n) && n) { out.append(buf.data(), n); if (out.size() > 4u << 20) return false; }
+    while (WinHttpReadData(r.h, buf.data(), (DWORD)buf.size(), &n) && n) { out.append(buf.data(), n); if (out.size() > 8u << 20) return false; }
     return !out.empty();
 }
 
@@ -216,7 +226,58 @@ std::shared_ptr<Schedule> Schedule::get(Host& h) {
     if (!p) { p.reset(new Schedule(h)); one = p; }
     return p;
 }
-Schedule::Schedule(Host& h) : host_(h), group_(h.cfg().group), sub_(h.cfg().subgroup) { load(); }
+Schedule::Schedule(Host& h) : host_(h), source_(h.cfg().source), calendar_(h.cfg().calendar), group_(h.cfg().group), sub_(h.cfg().subgroup) { load(); loadOwn(); }
+
+const std::vector<Schedule::School>& Schedule::schools() {
+    // Все, кроме ИРНИТУ, работают на одной системе (РУЗ), ключ - адрес сайта. Чтобы добавить такой же вуз, хватит строки здесь.
+    static const std::vector<School> list = {
+        {L"istu", L"ИРНИТУ", L"ИСТб-25"}, {L"ts.mpei.ru", L"МЭИ", L"А-01-25"}, {L"ruz.fa.ru", L"Финансовый университет", L"ПИ25"},
+        {L"rasp.omgtu.ru", L"ОмГТУ", L"ИВТ-25"}, {L"ruz.mgimo.ru", L"МГИМО", L"1МО"}, {L"ruz.mstuca.ru", L"МГТУ ГА", L"УВД"}};
+    return list;
+}
+static bool known(const std::wstring& source) {
+    return std::any_of(Schedule::schools().begin(), Schedule::schools().end(), [&](auto& s) { return source == s.key; });
+}
+std::wstring Schedule::key() const {
+    if (source_ == L"istu") return group_;
+    return source_ + L":" + (isIcal() ? std::to_wstring(std::hash<std::wstring>{}(calendar_)) : group_);
+}
+
+// Своё расписание: день недели, начало, минуты, чередование, название, вид, аудитория.
+void Schedule::loadOwn() {
+    std::ifstream f(dataFile(L"pairs.txt"), std::ios::binary);
+    for (std::string line; std::getline(f, line);) {
+        std::vector<std::string> p;
+        std::stringstream ss(line);
+        for (std::string x; std::getline(ss, x, '\t');) p.push_back(x);
+        p.resize(std::max<size_t>(p.size(), 7));
+        Own o{atoi(p[0].c_str()), {}};
+        o.l.start = atoi(p[1].c_str()); o.l.len = std::max(1, atoi(p[2].c_str())); o.l.every = atoi(p[3].c_str());
+        o.l.name = wide(p[4]); o.l.type = wide(p[5]); o.l.room = wide(p[6]);
+        if (!o.l.name.empty()) own_.push_back(o);
+    }
+}
+void Schedule::saveOwn() {
+    std::string s;
+    for (auto& [d, l] : own_)
+        s += std::to_string(d) + "\t" + std::to_string(l.start) + "\t" + std::to_string(l.len) + "\t" + std::to_string(l.every) + "\t" +
+             narrow(l.name) + "\t" + narrow(l.type) + "\t" + narrow(l.room) + "\n";
+    writeFile(dataFile(L"pairs.txt"), s);
+    notify();
+}
+static int parity(int day) { return (mondayOf(day) + 3) / 7 % 2 + 1; }
+void Schedule::addOwn(int day, Lesson l) { own_.push_back({day - mondayOf(day), std::move(l)}); saveOwn(); }
+void Schedule::removeOwn(int i) { if (i >= 0 && i < (int)own_.size()) { own_.erase(own_.begin() + i); saveOwn(); } }
+void Schedule::toggleEvery(int i, int day) {
+    if (i < 0 || i >= (int)own_.size()) return;
+    own_[i].l.every = own_[i].l.every ? 0 : parity(day);
+    saveOwn();
+}
+bool Schedule::hasSubs() const {
+    if (source_ == L"istu") return true;
+    for (auto& [m, w] : weeks_) for (auto& [d, v] : w.days) for (auto& l : v) if (l.sub) return true;
+    return false;
+}
 
 void Schedule::load() {
     std::ifstream f(dataFile(L"schedule.txt"), std::ios::binary);
@@ -225,15 +286,16 @@ void Schedule::load() {
         std::vector<std::string> p;
         std::stringstream ss(line);
         for (std::string x; std::getline(ss, x, '\t');) p.push_back(x);
-        p.resize(std::max<size_t>(p.size(), 9));
+        p.resize(std::max<size_t>(p.size(), 10));
         if (p[0] == "W") {
-            w = p[1] == narrow(group_) ? &weeks_[atoi(p[2].c_str())] : nullptr;
+            w = p[1] == narrow(key()) ? &weeks_[atoi(p[2].c_str())] : nullptr;
             if (w) w->at = _atoi64(p[3].c_str());
         } else if (w && p[0] == "D") w->days[atoi(p[1].c_str())];
         else if (w && p[0] == "L") {
             Lesson l;
             l.start = atoi(p[2].c_str()); l.sub = atoi(p[3].c_str()); l.gone = p[4] == "1";
             l.name = wide(p[5]); l.type = wide(p[6]); l.room = wide(p[7]); l.note = wide(p[8]);
+            if (const int n = atoi(p[9].c_str()); n > 0) l.len = n;
             w->days[atoi(p[1].c_str())].push_back(l);
         }
     }
@@ -242,12 +304,12 @@ void Schedule::load() {
 void Schedule::save() const {
     std::string s;
     for (auto& [mon, w] : weeks_) {
-        s += "W\t" + narrow(group_) + "\t" + std::to_string(mon) + "\t" + std::to_string(w.at) + "\n";
+        s += "W\t" + narrow(key()) + "\t" + std::to_string(mon) + "\t" + std::to_string(w.at) + "\n";
         for (auto& [d, v] : w.days) {
             s += "D\t" + std::to_string(d) + "\n";
             for (auto& l : v)
                 s += "L\t" + std::to_string(d) + "\t" + std::to_string(l.start) + "\t" + std::to_string(l.sub) + "\t" + (l.gone ? "1" : "0") + "\t" +
-                     narrow(l.name) + "\t" + narrow(l.type) + "\t" + narrow(l.room) + "\t" + narrow(l.note) + "\n";
+                     narrow(l.name) + "\t" + narrow(l.type) + "\t" + narrow(l.room) + "\t" + narrow(l.note) + "\t" + std::to_string(l.len) + "\n";
         }
     }
     writeFile(dataFile(L"schedule.txt"), s);
@@ -258,32 +320,60 @@ void Schedule::notify() {
     for (auto& l : copy) l.second();
 }
 
-void Schedule::setGroup(const Group& g, int sub) {
-    if (g.id != group_) { weeks_.clear(); failed_.clear(); loading_.clear(); }
-    group_ = g.id;
-    sub_ = sub;
+void Schedule::change() {
+    weeks_.clear(); failed_.clear(); loading_.clear();
+}
+void Schedule::setGroup(const std::wstring& source, const Group& g, int sub) {
+    if (g.id != group_ || source != source_) { change(); if (source != source_) sub = 0; }
+    source_ = source; group_ = g.id; sub_ = sub;
     auto& c = host_.cfg();
-    c.group = g.id; c.groupName = g.name; c.subgroup = sub;
+    c.source = source; c.group = g.id; c.groupName = g.name; c.subgroup = sub;
     c.saveGroup();
     notify();
 }
+void Schedule::setCalendar(const std::wstring& url) {
+    change();
+    source_ = L"ical"; calendar_ = url; sub_ = 0;
+    auto& c = host_.cfg();
+    c.source = source_; c.calendar = url; c.subgroup = 0;
+    c.saveGroup();
+    notify();
+}
+void Schedule::setOwn() {
+    change();
+    source_ = L"own"; sub_ = 0;
+    auto& c = host_.cfg();
+    c.source = source_; c.subgroup = 0;
+    c.saveGroup();
+    notify();
+}
+static std::string percent(const std::wstring& s) {
+    std::string r;
+    for (unsigned char ch : narrow(s)) { char b[4]; sprintf_s(b, "%%%02X", ch); r += b; }
+    return r;
+}
 
-void Schedule::find(const std::wstring& query, Found done) {
-    struct Job { std::weak_ptr<Schedule> me; Host* host; std::wstring q; Found done; };
-    auto* job = new Job{weak_from_this(), &host_, query, std::move(done)};
+void Schedule::find(const std::wstring& source, const std::wstring& query, Found done) {
+    if (!known(source)) return;
+    struct Job { std::weak_ptr<Schedule> me; Host* host; std::wstring source, q; Found done; };
+    auto* job = new Job{weak_from_this(), &host_, source, query, std::move(done)};
     const auto work = [](PTP_CALLBACK_INSTANCE, void* c) {
         std::unique_ptr<Job> j((Job*)c);
-        std::string form = "zapros=", html;
-        for (unsigned char ch : narrow(j->q)) { char b[4]; sprintf_s(b, "%%%02X", ch); form += b; }
-        const bool ok = download(L"/raspisanie/poisk", html, form);
-        auto list = ok ? parseGroups(html, j->q) : std::vector<Group>{};
+        std::string body;
+        std::vector<Group> list;
+        bool ok;
+        if (j->source == L"istu") {
+            ok = download(L"https://www.istu.edu/raspisanie/poisk", body, "zapros=" + percent(j->q));
+            if (ok) list = parseGroups(body, j->q);
+        } else ok = download(L"https://" + j->source + L"/api/search?type=group&term=" + wide(percent(j->q)), body) && parseRuzGroups(body, list);
         j->host->post([me = j->me, done = std::move(j->done), ok, list = std::move(list)] { if (me.lock()) done(ok, list); });
     };
     if (!TrySubmitThreadpoolCallback(work, job, nullptr)) { auto d = std::move(job->done); delete job; d(false, {}); }
 }
 
 void Schedule::want(int day) {
-    if (group_.empty()) return;
+    if (!ready() || isOwn() || (!isIcal() && !known(source_))) return;
+    if (isIcal()) for (auto& [m, on] : loading_) if (on) return;   // календарь один на все недели
     const int mon = mondayOf(day);
     const auto it = weeks_.find(mon);
     if (loading_[mon] || (it != weeks_.end() && time(nullptr) - it->second.at < 6 * 3600)) return;
@@ -291,26 +381,49 @@ void Schedule::want(int day) {
     loading_[mon] = true;
     int y, m, d;
     civil(mon, y, m, d);
-    wchar_t path[160];
-    swprintf_s(path, L"/raspisanie/grup/%.20s/%02d.%02d.%d/", group_.c_str(), d, m, y);
-    struct Job { std::weak_ptr<Schedule> me; Host* host; std::wstring path, group; int mon; };
-    auto* job = new Job{weak_from_this(), &host_, path, group_, mon};
+    wchar_t b[300];
+    std::wstring url = calendar_;
+    if (source_ == L"istu") {
+        swprintf_s(b, L"https://www.istu.edu/raspisanie/grup/%.20s/%02d.%02d.%d/", group_.c_str(), d, m, y);
+        url = b;
+    } else if (!isIcal()) {
+        int y2, m2, d2;
+        civil(mon + 6, y2, m2, d2);
+        swprintf_s(b, L"https://%.100s/api/schedule/group/%.20s?start=%d.%02d.%02d&finish=%d.%02d.%02d&lng=1", source_.c_str(), group_.c_str(), y, m, d, y2, m2, d2);
+        url = b;
+    }
+    struct Job { std::weak_ptr<Schedule> me; Host* host; std::wstring url, source, key; int mon; };
+    auto* job = new Job{weak_from_this(), &host_, url, source_, key(), mon};
     const auto work = [](PTP_CALLBACK_INSTANCE, void* c) {
         std::unique_ptr<Job> j((Job*)c);
         std::string html;
-        auto w = std::make_shared<Week>();
-        const bool ok = download(j->path, html) && parse(html, *w);
-        w->at = time(nullptr);
-        j->host->post([me = j->me, w, ok, mon = j->mon, group = j->group] {
+        auto got = std::make_shared<std::map<int, Week>>();
+        Week& w = (*got)[j->mon];
+        bool ok = download(j->url, html);
+        if (ok && j->source == L"istu") ok = parse(html, w);
+        else if (ok && j->source != L"ical") ok = parseRuz(html, w.days);
+        else if (ok) {                       // календарь раскладываем сразу на семестр вперёд
+            const int from = std::min(mondayOf(today()) - 14, j->mon), to = std::max(mondayOf(today()) + 18 * 7, j->mon) + 6;
+            Days all;
+            ok = parseIcal(html, from, to, all);
+            for (int d = from; d <= to; d += 7) (*got)[d];
+            for (auto& [d, v] : all) (*got)[mondayOf(d)].days[d] = std::move(v);
+        }
+        for (auto& [m, x] : *got) {
+            x.at = time(nullptr);
+            for (auto& [d, v] : x.days) std::stable_sort(v.begin(), v.end(), [](auto& a, auto& b) { return a.start < b.start; });
+        }
+        j->host->post([me = j->me, got, ok, mon = j->mon, key = j->key] {
             auto s = me.lock();
-            if (!s || s->group_ != group) return;  // пока грузилось, группу сменили
+            if (!s || s->key() != key) return;  // пока грузилось, группу сменили
             s->loading_[mon] = false;
             if (ok) {
-                s->weeks_[mon] = *w;
+                const std::wstring title = (*got)[mon].title;
+                for (auto& [m, x] : *got) s->weeks_[m] = std::move(x);
                 s->failed_.erase(mon);
                 std::erase_if(s->weeks_, [](auto& p) { return p.first < mondayOf(today()) - 14; });
                 s->save();
-                if (auto& c = s->host_.cfg(); c.groupName.empty() && !w->title.empty()) { c.groupName = w->title; c.saveGroup(); }
+                if (auto& c = s->host_.cfg(); c.groupName.empty() && !title.empty()) { c.groupName = title; c.saveGroup(); }
             } else s->failed_[mon] = GetTickCount64();
             s->notify();
         });
@@ -319,6 +432,7 @@ void Schedule::want(int day) {
 }
 
 Schedule::State Schedule::state(int day) const {
+    if (isOwn()) return State::Ready;
     const int mon = mondayOf(day);
     if (weeks_.count(mon)) return State::Ready;
     if (auto l = loading_.find(mon); l != loading_.end() && l->second) return State::Loading;
@@ -327,6 +441,12 @@ Schedule::State Schedule::state(int day) const {
 
 std::vector<Lesson> Schedule::day(int d) const {
     std::vector<Lesson> r;
+    if (isOwn()) {
+        for (int i = 0; i < (int)own_.size(); ++i)
+            if (own_[i].weekday == d - mondayOf(d) && (!own_[i].l.every || own_[i].l.every == parity(d))) { r.push_back(own_[i].l); r.back().own = i; }
+        std::stable_sort(r.begin(), r.end(), [](auto& a, auto& b) { return a.start < b.start; });
+        return r;
+    }
     if (auto w = weeks_.find(mondayOf(d)); w != weeks_.end())
         if (auto x = w->second.days.find(d); x != w->second.days.end())
             for (auto& l : x->second) if (!l.sub || !sub_ || l.sub == sub_) r.push_back(l);
@@ -335,6 +455,7 @@ std::vector<Lesson> Schedule::day(int d) const {
 
 std::vector<std::wstring> Schedule::labSubjects() const {
     std::vector<std::wstring> r;
+    if (isOwn()) for (auto& o : own_) if (o.l.lab() && std::find(r.begin(), r.end(), o.l.name) == r.end()) r.push_back(o.l.name);
     for (auto& [m, w] : weeks_) for (auto& [d, v] : w.days) for (auto& l : v)
         if (l.lab() && (!l.sub || !sub_ || l.sub == sub_) && std::find(r.begin(), r.end(), l.name) == r.end()) r.push_back(l.name);
     std::sort(r.begin(), r.end());

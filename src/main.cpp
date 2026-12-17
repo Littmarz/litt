@@ -33,6 +33,7 @@ public:
         SetFocus(pad_);
         animate();
     }
+    void cancelInput(void* owner) override { if (typing(owner)) endInput(false); }
     bool typing(void* owner) override { return typer_ && typer_ == owner; }
     void drawInput(Rect r, float size, float a) override {
         const float w = std::min(gfx_.textWidth(typed_, size), width(r) - 6);
@@ -540,12 +541,12 @@ private:
             else if (wp == 22) {                // Ctrl+V
                 if (OpenClipboard(pad_)) {
                     if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) if (auto* t = (const wchar_t*)GlobalLock(h)) {
-                        for (; *t && *t != L'\r' && *t != L'\n' && typed_.size() < 200; ++t) typed_ += *t < 32 ? L' ' : *t;
+                        for (; *t && *t != L'\r' && *t != L'\n' && typed_.size() < 900; ++t) typed_ += *t < 32 ? L' ' : *t;
                         GlobalUnlock(h);
                     }
                     CloseClipboard();
                 }
-            } else if (wp >= 32 && typed_.size() < 200) typed_ += (wchar_t)wp;
+            } else if (wp >= 32 && typed_.size() < 900) typed_ += (wchar_t)wp;
             animate();
             return 0;
         case WM_KILLFOCUS: endInput(false); return 0;

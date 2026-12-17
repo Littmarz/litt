@@ -91,7 +91,7 @@ void Settings::load() {
             L"; отступ от верхнего края и сдвиг от центра (минус - влево)\r\ntop=6\r\noffset=0\r\n"
             L"; пусто - основной монитор, иначе имя вида \\\\.\\DISPLAY1\r\nmonitor=\r\n"
             L"; порядок блоков сверху вниз, лишнее можно убрать\r\nblocks=clock,player,volume,launcher,lessons,labs\r\n"
-            L"; расписание ИРНИТУ: группу проще выбрать в самом острове, вкладка «пары»; подгруппа 0 - обе\r\ngroup=\r\ngroupName=\r\nsubgroup=0\r\n\r\n"
+            L"; расписание: проще выбрать в самом острове, вкладка «пары»; подгруппа 0 - обе\r\nsource=\r\ncalendar=\r\ngroup=\r\ngroupName=\r\nsubgroup=0\r\n\r\n"
             L"; быстрый запуск: ярлыки, программы, папки или ссылки, до 8 штук\r\n[launch]\r\n" + defaultLaunch());
     auto num = [&](const wchar_t* k, int d) { return (int)GetPrivateProfileIntW(L"island", k, d, path.c_str()); };
     auto str = [&](const wchar_t* sec, const wchar_t* k, const wchar_t* d) {
@@ -111,6 +111,9 @@ void Settings::load() {
     std::wstring order = str(L"island", L"blocks", L"clock,player,volume,launcher,lessons,labs");
     group = str(L"island", L"group", L"");
     std::erase_if(group, [](wchar_t c) { return !iswdigit(c); });
+    source = str(L"island", L"source", L"");
+    if (source.empty() && !group.empty()) source = L"istu";   // версии до 0.3 знали только ИРНИТУ
+    calendar = str(L"island", L"calendar", L"");
     groupName = str(L"island", L"groupName", L"");
     subgroup = num(L"subgroup", 0);
     overVideo = num(L"overVideo", 1) != 0;
@@ -134,6 +137,8 @@ void Settings::save() {
 }
 
 void Settings::saveGroup() {
+    WritePrivateProfileStringW(L"island", L"source", source.c_str(), path.c_str());
+    WritePrivateProfileStringW(L"island", L"calendar", calendar.c_str(), path.c_str());
     WritePrivateProfileStringW(L"island", L"group", group.c_str(), path.c_str());
     WritePrivateProfileStringW(L"island", L"groupName", groupName.c_str(), path.c_str());
     WritePrivateProfileStringW(L"island", L"subgroup", std::to_wstring(subgroup).c_str(), path.c_str());
