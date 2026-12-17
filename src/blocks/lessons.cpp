@@ -1,5 +1,6 @@
 // Пары: ближайшая в свёрнутом виде, список на день в раскрытом.
 #include "../sources.h"
+#include <ctime>
 
 class LessonsBlock : public Block {
 public:
@@ -8,8 +9,9 @@ public:
     }
     ~LessonsBlock() override { sched_->unlisten(this); }
     const wchar_t* page() override { return L"пары"; }
+    bool busy() override { return picking_ && !applied_; }
     void pageClosed() override { closePicker(); }
-    void start() override { day_ = 0; fetch(); refresh(); }
+    void start() override { if (!host.typing(this)) day_ = 0; fetch(); refresh(); }   // недописанная пара помнит свой день
 
     // ---- свёрнутый вид ----
     float chipWidth(Side s) override {
@@ -37,7 +39,7 @@ public:
     // ---- раскрытый вид ----
     float panelHeight() override {
         if (picking()) {
-            if (schoolStep()) return kHead + (Schedule::schools().size() + 2) * kPick;
+            if (schoolStep()) return kHead + rows().size() * kPick;
             return kHead + kField + (found_.empty() ? 34.f : std::min(found_.size(), kMaxPick) * kPick + (found_.size() > kMaxPick ? 12.f : 0.f)) + kFoot;
         }
         return kHead + std::max<size_t>(shown().size(), 1) * kRow + (sched_->isOwn() ? kPick : 0.f) + kFoot;
@@ -84,7 +86,7 @@ public:
         const auto list = shown();
         if (list.empty()) {
             const auto s = sched_->state(d);
-            g.text(s == Schedule::State::Ready ? (sched_->isOwn() ? L"На этот день пар нет" : L"Пар нет, отдыхай") : s == Schedule::State::Failed ?
+            g.text(s == Schedule::State::Ready ? (sched_->isOwn() ? L"На этот день пар нет" : L"Пар нет, отдыхай") : s == Schedule::State::Unknown ? L"Сайт этот день пока не показывает" : s == Schedule::State::Failed ?
                    (sched_->isIcal() ? L"Календарь не открылся, проверь ссылку" : L"Сайт вуза не ответил, попробую позже") : L"Загружаю…",
                    rectWH(r.left, r.top + kHead, width(r), kRow), 12.5f, fade(theme::dim, a));
             return;
@@ -104,7 +106,9 @@ private:
     float fade_ = 1;
     // выбор расписания
     bool picking_ = false;
+    bool applied_ = false;                // группу уже выбрали, осталось только закрыть
     bool schools_ = false;                // шаг "где учишься"
+    int level_ = 0;                       // список мест: 0 - ИРНИТУ и "другой", 1 - остальное, 2 - другие города
     std::wstring source_;                 // выбранное место, пока группа ещё не подтверждена
     std::vector<Schedule::Group> found_;
     size_t first_ = 0;
@@ -113,6 +117,22 @@ private:
 
     bool picking() const { return picking_ || !sched_->ready(); }
     bool schoolStep() const { return schools_ || source_.empty(); }
+    struct Row { std::wstring key, title, side; };
+    std::vector<Row> rows() const {
+        std::vector<Row> v;
+        for (auto& s : Schedule::schools()) {
+            const int level = std::wstring(s.key) == L"istu" ? 0 : s.irkutsk ? 1 : 2;
+            if (level == level_) v.push_back({s.key, s.title, L""});
+        }
+        if (level_ == 0) v.push_back({L">", L"Другой вуз или колледж", L"выбрать"});
+        if (level_ == 1) {
+            v.push_back({L"ical", L"Календарь по ссылке", L"iCal"});
+            v.push_back({L"own", L"Впишу пары сам", L"для любого места"});
+            v.push_back({L">", L"Вузы других городов", L""});
+        }
+        if (level_) v.push_back({L"<", L"Назад", L""});
+        return v;
+    }
     bool chosen() const { return sched_->ready() && source_ == sched_->source(); }
     static const Schedule::School* school(const std::wstring& key) {
         for (auto& s : Schedule::schools()) if (key == s.key) return &s;
@@ -125,22 +145,24 @@ private:
         return n.empty() ? L"группа " + sched_->group() : n;
     }
     void openPicker() {
-        picking_ = true; fade_ = 0;
+        picking_ = true; applied_ = false; fade_ = 0;
         source_ = sched_->source();
         schools_ = sched_->isOwn();
         if (!schools_) type(); else host.relayout();
     }
-    void closePicker() { host.cancelInput(this); picking_ = schools_ = false; source_.clear(); found_.clear(); message_.clear(); hint_.clear(); first_ = 0; ++search_; }
+    void closePicker() { host.cancelInput(this); picking_ = schools_ = applied_ = false; level_ = 0; source_.clear(); found_.clear(); message_.clear(); hint_.clear(); first_ = 0; ++search_; }
     void pickSchool(const std::wstring& key) {
         host.cancelInput(this);
-        picking_ = true; schools_ = false; source_ = key; fade_ = 0;
+        picking_ = true; applied_ = false; schools_ = false; source_ = key; fade_ = 0;
         found_.clear(); message_.clear(); first_ = 0; ++search_;
         if (key == L"own") { closePicker(); day_ = today(); sched_->setOwn(); host.relayout(); }
         else type();
     }
+    static std::wstring askFor(const Schedule::School& s) { return std::wstring(L"например, ") + s.example + L" и Enter"; }
     void type() {
-        if (source_ == L"ical") host.input(this, L"Ctrl+V и Enter", [this](const std::wstring& s) { useLink(s); });
-        else if (auto* s = school(source_)) host.input(this, std::wstring(L"например, ") + s->example + L" и Enter", [this](const std::wstring& q) { search(q); });
+        picking_ = true; applied_ = false;
+        if (source_ == L"ical") host.input(this, L"Ctrl+V и Enter", [this](const std::wstring& s) { return useLink(s); });
+        else if (auto* s = school(source_)) host.input(this, askFor(*s), [this](const std::wstring& q) { search(q); return true; });
         host.relayout();
     }
     static std::wstring trimmed(std::wstring q) {
@@ -148,26 +170,29 @@ private:
         while (!q.empty() && q.back() == L' ') q.pop_back();
         return q;
     }
-    void useLink(std::wstring s) {
+    bool useLink(std::wstring s) {
         s = trimmed(s);
         std::wstring low = s;
         CharLowerW(low.data());
         if (low.rfind(L"webcal://", 0) == 0) s = L"https://" + s.substr(9);
-        else if (low.rfind(L"https://", 0) && low.rfind(L"http://", 0)) { message_ = L"Это не ссылка. Нужна вида https://…"; host.relayout(); return; }
+        else if (low.rfind(L"https://", 0) && low.rfind(L"http://", 0)) { message_ = L"Это не ссылка. Нужна вида https://…"; host.relayout(); return false; }
         closePicker();
         day_ = 0; fade_ = 0;
         sched_->setCalendar(s);
         fetch();
         host.relayout();
+        return true;
     }
     void typePair() {
         hint_.clear();
         stay();
         host.input(this, L"10:00 лаб Физика, 305", [this](const std::wstring& s) {
             Lesson l;
-            if (parseTyped(s, l)) sched_->addOwn(day_, l);
-            else hint_ = L"Начни со времени: 10:00 Физика, 305";
+            const bool ok = parseTyped(s, l);
+            if (ok) sched_->addOwn(day_, l);
+            hint_ = ok ? L"" : L"начни со времени: 10:00 Физика, 305";
             host.relayout();
+            return ok;
         });
         host.relayout();
     }
@@ -177,14 +202,15 @@ private:
         picking_ = true;
         found_.clear(); first_ = 0;
         const int id = ++search_;
-        if (source_ != L"istu" && q.size() < 3) { message_ = L"Впиши хотя бы три знака"; host.relayout(); return; }
+        if (source_.find(L'.') != std::wstring::npos && q.size() < 3) { message_ = L"Впиши хотя бы три знака"; host.relayout(); return; }
         message_ = L"Ищу…";
-        sched_->find(source_, q, [this, id](bool ok, std::vector<Schedule::Group> v) {
+        sched_->find(source_, q, [this, id, q](bool ok, std::vector<Schedule::Group> v) {
             if (id != search_) return;
             found_ = std::move(v);
             auto* s = school(source_);
             message_ = !ok ? L"Сайт вуза не ответил, попробуй ещё раз" : std::wstring(L"Такой группы нет, попробуй короче: ") + (s ? s->example : L"");
             if (!found_.empty()) message_.clear();
+            else if (s) host.draft(this, askFor(*s), q);   // кликнешь по полю - поправишь, а не впишешь заново
             fade_ = 0;
             host.relayout();
         });
@@ -192,33 +218,39 @@ private:
     }
     void choose(const Schedule::Group g, int sub) {
         host.cancelInput(this);
-        picking_ = true;                       // остаёмся здесь, чтобы выбрать подгруппу
+        applied_ = picking_ = true;            // остаёмся здесь, чтобы выбрать подгруппу
         found_.clear(); message_.clear(); first_ = 0;
         day_ = 0;
         sched_->setGroup(source_, g, sub);
         fetch();
         host.relayout();
     }
-    static Rect subChip(Rect r, int i) { return rectWH(r.right - 136 + i * 44, r.top + kHead + kField + 4, i == 2 ? 48.f : 40.f, 24); }
+    std::vector<int> subChoices() const { auto v = sched_->subs(); if (v.size() > 5) v.resize(5); v.push_back(0); return v; }   // 0 - все
+    static Rect subChip(Rect r, size_t i, size_t n) { return rectWH(r.right - 48 - (n - 1 - i) * 44.f, r.top + kHead + kField + 4, i + 1 == n ? 48.f : 40.f, 24); }
 
     template <class Put> void layoutPicker(Rect r, Put put) {
         put(rectWH(r.right - 70, r.top, 70, 26), sched_->ready(), [this] { closePicker(); fade_ = 0; host.relayout(); });
         if (schoolStep()) {
             float y = r.top + kHead;
-            auto row = [&](std::wstring key) { put(rectWH(r.left - 8, y, width(r) + 16, kPick), true, [this, key] { pickSchool(key); }); y += kPick; };
-            for (auto& s : Schedule::schools()) row(s.key);
-            row(L"ical");
-            row(L"own");
+            for (auto& x : rows()) {
+                put(rectWH(r.left - 8, y, width(r) + 16, kPick), true, [this, key = x.key] {
+                    if (key != L">" && key != L"<") { pickSchool(key); return; }
+                    level_ += key == L">" ? 1 : -1;
+                    fade_ = 0; host.relayout();
+                });
+                y += kPick;
+            }
             return;
         }
         const float y = r.top + kHead + kField;
         put(rectWH(r.left - 4, r.top + kHead, width(r) + 8, 28), true, [this] { type(); });
-        put({r.left - 8, r.bottom - kFoot + 4, r.right + 8, r.bottom + 2}, true, [this] { host.cancelInput(this); picking_ = schools_ = true; fade_ = 0; found_.clear(); message_.clear(); ++search_; host.relayout(); });
+        put({r.left - 8, r.bottom - kFoot + 4, r.right + 8, r.bottom + 2}, true, [this] { host.cancelInput(this); applied_ = false; picking_ = schools_ = true; level_ = 0; fade_ = 0; found_.clear(); message_.clear(); ++search_; host.relayout(); });
         if (!found_.empty())
             for (size_t i = first_; i < std::min(found_.size(), first_ + kMaxPick); ++i)
                 put(rectWH(r.left - 8, y + (i - first_) * kPick, width(r) + 16, kPick), true, [this, i] { if (i < found_.size()) choose(found_[i], sched_->sub()); });
         else if (subsShown())
-            for (int i = 0; i < 3; ++i) put(subChip(r, i), true, [this, i] { choose({sched_->group(), host.cfg().groupName}, (i + 1) % 3); });
+            for (size_t i = 0, n = subChoices().size(); i < n; ++i)
+                put(subChip(r, i, n), true, [this, k = subChoices()[i]] { choose({sched_->group(), host.cfg().groupName}, k); });
     }
     bool subsShown() const { return found_.empty() && message_.empty() && chosen() && !sched_->isIcal() && sched_->hasSubs(); }
     void drawPicker(Rect r, float a) {
@@ -230,15 +262,12 @@ private:
         };
         if (schoolStep()) {
             head(L"Откуда взять пары?");
-            const auto& list = Schedule::schools();
-            for (size_t i = 0; i < list.size() + 2 && i + 1 < zones.size(); ++i) {
-                const Rect q = zones[i + 1].r;
-                const bool own = i == list.size() + 1, link = i == list.size();
-                const std::wstring key = own ? L"own" : link ? L"ical" : list[i].key;
+            const auto list = rows();
+            for (size_t i = 0; i < list.size() && i + 1 < zones.size(); ++i) {
+                const Rect q = zones[i + 1].r, t{q.left + 8, q.top, q.right - 8, q.bottom};
                 g.fill(q, 8, fade(ColorF(1, 1, 1, .07f), a * zones[i + 1].hover));
-                const Rect t{q.left + 8, q.top, q.right - 8, q.bottom};
-                g.text(own ? L"Впишу пары сам" : link ? L"Календарь по ссылке" : list[i].title, t, 12.5f, fade(sched_->ready() && key == sched_->source() ? theme::accent : theme::text, a));
-                if (own || link) g.text(own ? L"для любого места" : L"iCal", t, 10.5f, fade(theme::dim, a), Align::Right, theme::mono);
+                g.text(list[i].title, t, 12.5f, fade(list[i].key == L"<" ? theme::dim : sched_->ready() && list[i].key == sched_->source() ? theme::accent : theme::text, a));
+                if (!list[i].side.empty()) g.text(list[i].side, t, 10.5f, fade(theme::dim, a), Align::Right, theme::mono);
             }
             return;
         }
@@ -253,7 +282,7 @@ private:
             g.text(has ? title() : link ? L"нажми и вставь ссылку" : std::wstring(L"нажми и впиши, например ") + (s ? s->example : L""), {t.left, t.top, t.right - (has ? 104.f : 0.f), t.bottom}, 12.5f, fade(has ? theme::text : theme::dim, a), Align::Left, theme::ui, has ? 500 : 400);
             if (has) g.text(link ? L"другая ссылка" : L"другая группа", t, 10.5f, fade(theme::dim, a), Align::Right, theme::mono);
         }
-        g.text(L"другой вуз или колледж", {r.left, r.bottom - kFoot + 4, r.right, r.bottom + 2}, 10.5f, fade(theme::accent, a * (.6f + .4f * zones[2].hover)), Align::Left, theme::mono);
+        g.text(L"сменить вуз", {r.left, r.bottom - kFoot + 4, r.right, r.bottom + 2}, 10.5f, fade(theme::accent, a * (.6f + .4f * zones[2].hover)), Align::Left, theme::mono);
         if (!found_.empty()) {
             for (size_t i = first_, z = 3; i < found_.size() && z < zones.size(); ++i, ++z) {
                 const Rect q = zones[z].r;
@@ -272,28 +301,38 @@ private:
             return;
         }
         g.text(L"Подгруппа", {r.left + 2, y + 4, r.left + 120, y + 28}, 12.5f, fade(theme::dim, a));
-        for (size_t i = 0; i < 3 && i + 3 < zones.size(); ++i) {
-            const bool on = sched_->sub() == (int)(i + 1) % 3;
+        const auto subs = subChoices();
+        for (size_t i = 0; i < subs.size() && i + 3 < zones.size(); ++i) {
+            const bool on = sched_->sub() == subs[i];
             const Rect q = zones[i + 3].r;
             g.fill(q, 12, fade(on ? theme::accent : ColorF(1, 1, 1, .07f + .05f * zones[i + 3].hover), a));
-            g.text(i == 2 ? L"обе" : i ? L"2" : L"1", q, 12, fade(on ? ColorF(0x07110b) : theme::text, a), Align::Center, theme::ui, 500);
+            g.text(subs[i] ? std::to_wstring(subs[i]) : subs.size() > 3 ? L"все" : L"обе", q, 12, fade(on ? ColorF(0x07110b) : theme::text, a), Align::Center, theme::ui, 500);
         }
     }
     void drawFoot(Rect r, float a) {
         if (zones.size() < 4) return;
         auto& g = host.gfx();
+        const long long old = sched_->stale(current());
+        if (old) {                                 // не выдаём старое за свежее
+            tm m{};
+            localtime_s(&m, &old);
+            wchar_t b[80];
+            swprintf_s(b, L"сайт молчит, пары от %d.%02d, %d:%02d", m.tm_mday, m.tm_mon + 1, m.tm_hour, m.tm_min);
+            g.text(b, {r.left, r.bottom - kFoot + 4, r.right - 64, r.bottom + 2}, 10.5f, fade(theme::warn, a), Align::Left, theme::mono);
+        }
         const Rect z{r.left, r.bottom - kFoot + 4, r.right, r.bottom + 2};
         const float h = zones[3].hover;
         const int s = sched_->sub();
         const bool subs = !sched_->isOwn() && !sched_->isIcal() && sched_->hasSubs();
-        g.text(title() + (!subs ? L"" : s ? L" · подгруппа " + std::to_wstring(s) : L" · обе подгруппы"), {z.left, z.top, z.right - 64, z.bottom}, 10.5f, fade(theme::dim, a * (.75f + .25f * h)), Align::Left, theme::mono);
+        if (!hint_.empty() && sched_->isOwn()) g.text(hint_, {z.left, z.top, z.right - 64, z.bottom}, 10.5f, fade(theme::warn, a), Align::Left, theme::mono);
+        else if (!old) g.text(title() + (!subs ? L"" : s ? L" · подгруппа " + std::to_wstring(s) : (sched_->subs().size() > 2 ? L" · все подгруппы" : L" · обе подгруппы")), {z.left, z.top, z.right - 64, z.bottom}, 10.5f, fade(theme::dim, a * (.75f + .25f * h)), Align::Left, theme::mono);
         g.text(L"сменить", z, 10.5f, fade(theme::accent, a * (.6f + .4f * h)), Align::Right, theme::mono);
         if (!sched_->isOwn() || zones.size() < 5) return;
         const Rect q = zones[4].r, t{q.left + 8, q.top, q.right - 8, q.bottom};
         const bool typing = host.typing(this);
         g.fill(q, 8, fade(ColorF(1, 1, 1, .07f), a * (typing ? 1.f : zones[4].hover)));
         if (typing) host.drawInput(t, 12.5f, a);
-        else g.text(hint_.empty() ? L"+ пара: 10:00 лаб Физика, 305" : hint_, t, 12, fade(hint_.empty() ? theme::dim : theme::accent, a));
+        else g.text(L"+ пара: 10:00 лаб Физика, 305", t, 12, fade(theme::dim, a));
     }
 
     static std::wstring hm(int m) { wchar_t b[16]; swprintf_s(b, L"%d:%02d", m / 60, m % 60); return b; }

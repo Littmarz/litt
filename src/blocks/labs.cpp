@@ -10,7 +10,8 @@ public:
     }
     ~LabsBlock() override { sched_->unlisten(this); }
     const wchar_t* page() override { return L"лабы"; }
-    void pageClosed() override { adding_ = false; first_ = 0; }
+    bool busy() override { return adding_; }
+    void pageClosed() override { host.cancelInput(this); adding_ = false; first_ = 0; }
 
     float panelHeight() override {
         if (adding_) return kHead + std::min(options().size(), kMaxPick) * kPick + 30;
@@ -130,11 +131,12 @@ private:
         switch (h.act) {
         case Act::Toggle:
             adding_ = !adding_;
+            if (!adding_) host.cancelInput(this);
             first_ = 0;
             if (adding_) { sched_->want(today()); sched_->want(today() + 7); }  // две недели, чтобы увидеть обе половины сетки
             break;
         case Act::Pick: { const auto o = options(); if (h.i < (int)o.size()) addItem(o[h.i]); return; }
-        case Act::Custom: host.input(this, L"название и Enter", [this](const std::wstring& s) { addItem(s); }); return;
+        case Act::Custom: host.input(this, L"название и Enter", [this](const std::wstring& s) { addItem(s); return true; }); return;
         case Act::Minus:
             if (!items_[h.i].st.empty()) items_[h.i].st.pop_back();
             else { items_.erase(items_.begin() + h.i); first_ = items_.size() > kMaxRows ? std::min(first_, items_.size() - kMaxRows) : 0; }

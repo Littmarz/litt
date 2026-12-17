@@ -90,7 +90,8 @@ void Settings::load() {
             L"; 1 - рисовать видеокартой: больше памяти, выгоды обычно нет\r\ngpu=0\r\n"
             L"; отступ от верхнего края и сдвиг от центра (минус - влево)\r\ntop=6\r\noffset=0\r\n"
             L"; пусто - основной монитор, иначе имя вида \\\\.\\DISPLAY1\r\nmonitor=\r\n"
-            L"; порядок блоков сверху вниз, лишнее можно убрать\r\nblocks=clock,player,volume,launcher,lessons,labs,clipboard\r\nseen=clipboard\r\n"
+            L"; порядок блоков сверху вниз, лишнее можно убрать\r\nblocks=clock,player,volume,launcher,lessons,labs,clipboard,notes\r\nseen=clipboard,notes\r\n"
+            L"; новая заметка из любого места, пусто - выключить\r\nnoteKey=Win+Alt+N\r\n"
             L"; расписание: проще выбрать в самом острове, вкладка «пары»; подгруппа 0 - обе\r\nsource=\r\ncalendar=\r\ngroup=\r\ngroupName=\r\nsubgroup=0\r\n\r\n"
             L"; быстрый запуск: ярлыки, программы, папки или ссылки, до 8 штук\r\n[launch]\r\n" + defaultLaunch());
     auto num = [&](const wchar_t* k, int d) { return (int)GetPrivateProfileIntW(L"island", k, d, path.c_str()); };
@@ -111,7 +112,7 @@ void Settings::load() {
     std::wstring order = str(L"island", L"blocks", L"clock,player,volume,launcher,lessons,labs");
     // Блоки новых версий дописываем в старый файл один раз: если потом убрать их из blocks, они не вернутся.
     std::wstring seen = str(L"island", L"seen", L"");
-    for (const std::wstring n : {L"clipboard"}) {
+    for (const std::wstring n : {L"clipboard", L"notes"}) {
         const auto old = split(seen, L','), have = split(order, L',');
         if (std::find(old.begin(), old.end(), n) != old.end()) continue;
         if (std::find(have.begin(), have.end(), n) == have.end()) order += L"," + n;
@@ -120,12 +121,12 @@ void Settings::load() {
         WritePrivateProfileStringW(L"island", L"seen", seen.c_str(), path.c_str());
     }
     group = str(L"island", L"group", L"");
-    std::erase_if(group, [](wchar_t c) { return !iswdigit(c); });
     source = str(L"island", L"source", L"");
     if (source.empty() && !group.empty()) source = L"istu";   // версии до 0.3 знали только ИРНИТУ
     calendar = str(L"island", L"calendar", L"");
     groupName = str(L"island", L"groupName", L"");
     subgroup = num(L"subgroup", 0);
+    noteKey = str(L"island", L"noteKey", L"Win+Alt+N");
     clips = num(L"clips", 1) != 0;
     overVideo = num(L"overVideo", 1) != 0;
     blocks = split(order, L',');

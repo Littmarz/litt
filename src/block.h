@@ -6,6 +6,7 @@
 #include "settings.h"
 #include <map>
 
+struct Block;
 enum class Side { Left, Center, Right };
 
 // Что остров даёт блокам. post() можно звать из любого потока, остальное - только из основного.
@@ -19,10 +20,15 @@ struct Host {
     virtual void relayout() = 0;   // изменились размеры блока или чипа
     virtual void toast(float width, int ms, std::function<void(Rect, float alpha)> draw) = 0;  // ненадолго расширить остров
     virtual void post(std::function<void()> fn) = 0;
-    // Ввод текста. Единственный случай, когда остров берёт фокус; после Enter или Esc фокус возвращается.
-    virtual void input(void* owner, std::wstring hint, std::function<void(const std::wstring&)> done) = 0;
-    virtual void cancelInput(void* owner) = 0;   // бросить ввод, если он начат этим блоком
-    virtual bool typing(void* owner) = 0;
+    // Ввод текста. Пока он идёт (или блок отвечает busy()), остров держит фокус и не закрывается от ухода мыши.
+    // Клик мимо закрывает остров, но текст остаётся черновиком: тот же блок с той же подсказкой продолжит с него.
+    // Esc стирает. done возвращает false, если текст не подошёл: тогда ввод продолжается.
+    virtual void input(Block* owner, std::wstring hint, std::function<bool(const std::wstring&)> done) = 0;
+    virtual void cancelInput(Block* owner) = 0;  // бросить ввод этого блока вместе с черновиком
+    virtual void draft(Block* owner, const std::wstring& hint, const std::wstring& text) = 0;  // подложить черновик к следующему input
+    virtual bool typing(Block* owner) = 0;       // идёт ввод или лежит незаконченный
+    virtual void show(Block* b) = 0;             // раскрыть остров на вкладке блока
+    virtual void close() = 0;
     virtual void drawInput(Rect r, float size, float alpha) = 0;
 };
 
@@ -41,7 +47,8 @@ struct Block {
     virtual ~Block() = default;
 
     virtual const wchar_t* page() { return L"плеер"; }  // вкладка в раскрытом виде, пусто - на всех
-    virtual void pageClosed() {}            // ушли с вкладки или остров свернулся
+    virtual bool busy() { return false; }   // человек что-то выбирает, но ещё не закончил: не закрываться и не сбрасывать
+    virtual void pageClosed() {}            // вкладку закрыли или выбор отменили: вернуться к обычному виду. При busy() зовётся только по Esc
     virtual void start() {}                 // подписаться на события (запуск и пробуждение)
     virtual void stop() {}                  // отписаться от всего (сон и выход)
     virtual void releaseGfx() {}            // выбросить картинки видеокарты

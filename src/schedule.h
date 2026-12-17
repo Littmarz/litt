@@ -24,9 +24,9 @@ std::wstring shortName(const std::wstring& name);   // "Операционные
 
 class Schedule : public std::enable_shared_from_this<Schedule> {
 public:
-    enum class State { None, Loading, Failed, Ready };
+    enum class State { None, Loading, Failed, Ready, Unknown };  // Unknown - сайт про этот день не говорит
     struct Group { std::wstring id, name; };
-    struct School { const wchar_t *key, *title, *example; };
+    struct School { const wchar_t *key, *title, *example; bool irkutsk = false; };
     static const std::vector<School>& schools();    // где умеем искать группу
     using Found = std::function<void(bool ok, std::vector<Group>)>;
     static std::shared_ptr<Schedule> get(Host& h);
@@ -37,7 +37,9 @@ public:
     bool ready() const { return isOwn() || (isIcal() ? !calendar_.empty() : !source_.empty() && !group_.empty()); }
     bool isOwn() const { return source_ == L"own"; }
     bool isIcal() const { return source_ == L"ical"; }
-    bool hasSubs() const;                           // есть ли в расписании деление на подгруппы
+    std::vector<int> subs() const;                  // какие подгруппы есть в расписании
+    bool hasSubs() const { return !subs().empty(); }
+    long long stale(int day) const;                 // сайт не ответил и показано старое: когда оно загружено, иначе 0
     const std::wstring& source() const { return source_; }
     void addOwn(int day, Lesson l);
     void removeOwn(int i);
@@ -61,7 +63,6 @@ private:
     void load();
     void save() const;
     static bool parse(const std::string& html, Week& out);
-    static bool download(const std::wstring& url, std::string& out, const std::string& form = {});  // с form - POST
     static std::vector<Group> parseGroups(const std::string& html, std::wstring query);
     void notify();
 

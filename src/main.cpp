@@ -26,15 +26,27 @@ public:
     Settings& cfg() override { return cfg_; }
     bool isOpen() override { return open_; }
     bool quiet() override { return video_; }
-    void input(void* owner, std::wstring hint, std::function<void(const std::wstring&)> done) override {
-        typer_ = owner; hint_ = std::move(hint); typed_.clear(); typeDone_ = std::move(done);
-        before_ = GetForegroundWindow();
-        SetForegroundWindow(pad_);
-        SetFocus(pad_);
+    void input(Block* owner, std::wstring hint, std::function<bool(const std::wstring&)> done) override {
+        if (typer_ != owner || hint_ != hint) {
+            stash();
+            typer_ = owner; hint_ = std::move(hint);
+            typed_ = std::move(drafts_[draftKey(owner, hint_)]);
+            drafts_.erase(draftKey(owner, hint_));
+        }
+        typeDone_ = std::move(done);
+        parked_ = false;
+        grabFocus();
         animate();
     }
-    void cancelInput(void* owner) override { if (typing(owner)) endInput(false); }
-    bool typing(void* owner) override { return typer_ && typer_ == owner; }
+    void cancelInput(Block* owner) override { if (typing(owner)) { typer_ = nullptr; parked_ = false; typed_.clear(); typeDone_ = nullptr; } }
+    void draft(Block* owner, const std::wstring& hint, const std::wstring& text) override { drafts_[draftKey(owner, hint)] = text; }
+    bool typing(Block* owner) override { return typer_ && typer_ == owner; }
+    void show(Block* b) override {
+        if (sleep_) return;
+        setOpen(true);
+        for (size_t i = 0; i < pages_.size(); ++i) if (pages_[i] == b->page()) setPage(i);
+    }
+    void close() override { setOpen(false); }
     void drawInput(Rect r, float size, float a) override {
         const float w = std::min(gfx_.textWidth(typed_, size), width(r) - 6);
         // Длинный текст прижимаем вправо, чтобы был виден конец.
@@ -43,7 +55,8 @@ public:
             std::wstring tail = typed_;
             while (tail.size() > 1 && gfx_.textWidth(tail, size) > width(r) - 6) tail.erase(0, 1);
             gfx_.text(tail, r, size, fade(theme::text, a));
-        } else gfx_.text(typed_, r, size, fade(theme::text, a));
+        } else gfx_.text(typed_, r, size, fade(parked_ ? theme::dim : theme::text, a));
+        if (parked_) return;                // лежит черновик, продолжить можно кликом
         const float cy = (r.top + r.bottom) / 2;
         gfx_.fill({r.left + w + 1, cy - size * .65f, r.left + w + 2.5f, cy + size * .65f}, .7f, fade(theme::accent, a));
     }
@@ -95,9 +108,12 @@ private:
     UINT closeDelay_ = 320;
     HWND full_ = nullptr;               // полноэкранное окно на мониторе острова
     bool video_ = false, asking_ = false;
-    void* typer_ = nullptr;             // кто сейчас принимает текст
+    Block* typer_ = nullptr;            // кто сейчас принимает текст
+    bool parked_ = false;               // остров закрыли посреди ввода: текст лежит и ждёт
+    bool focus_ = false;                // клавиатура сейчас у острова
+    std::map<std::wstring, std::wstring> drafts_;   // тексты остальных полей, которые бросили на полпути
     std::wstring typed_, hint_;
-    std::function<void(const std::wstring&)> typeDone_;
+    std::function<bool(const std::wstring&)> typeDone_;
     HWND before_ = nullptr;             // кому вернуть фокус
     LARGE_INTEGER freq_{}, last_{};
     ULONGLONG frames_ = 0;
@@ -183,23 +199,56 @@ private:
     }
     void setPage(size_t i) {
         if (i == page_ || i >= pages_.size()) return;
-        endInput(false);
-        for (auto& b : blocks_) if (*b->page() && onPage(*b)) b->pageClosed();
+        if (typer_) parked_ = true;
+        for (auto& b : blocks_) if (*b->page() && onPage(*b) && !unfinished(*b)) b->pageClosed();
         pageDir_ = i > page_ ? 1 : -1;
         page_ = i;
         pageT_ = 0;
         for (auto& b : blocks_) for (auto& z : b->zones) z.over = z.down = false;
         relayout();
     }
-    void endInput(bool ok) {
-        if (!typer_) return;
-        typer_ = nullptr;
-        auto fn = std::move(typeDone_);
-        typeDone_ = nullptr;
+    // ---------- ввод и черновики ----------
+    static std::wstring draftKey(Block* b, const std::wstring& hint) { return std::wstring(b->page()) + L"|" + hint; }
+    bool unfinished(Block& b) const { return b.busy() || typer_ == &b; }
+    bool busyHere() { for (auto& b : blocks_) if (onPage(*b) && b->busy()) return true; return false; }
+    void stash() {                       // отложить текущий текст, чтобы его поле могло продолжить потом
+        if (typer_ && !typed_.empty()) drafts_[draftKey(typer_, hint_)] = typed_;
+        typer_ = nullptr; parked_ = false; typed_.clear(); typeDone_ = nullptr;
+    }
+    void grabFocus() {
+        KillTimer(view_, T_CLOSE);
+        if (focus_) return;
+        const HWND was = GetForegroundWindow();
+        if (was != pad_) before_ = was;
+        SetForegroundWindow(pad_);
+        SetFocus(pad_);
+        focus_ = GetForegroundWindow() == pad_;
+    }
+    void dropFocus() {
+        if (!focus_) return;
+        focus_ = false;                  // раньше, чем придёт WM_KILLFOCUS: это мы сами
         if (GetForegroundWindow() == pad_ && IsWindow(before_)) SetForegroundWindow(before_);
-        if (ok && fn && !typed_.empty()) fn(typed_);
+    }
+    void syncFocus() {
+        if (open_ && ((typer_ && !parked_) || busyHere())) { grabFocus(); return; }
+        dropFocus();
         if (open_ && !tracking_) SetTimer(view_, T_CLOSE, 1200, nullptr);
+    }
+    void submit() {
+        Block* who = typer_;
+        const std::wstring text = typed_, hint = hint_;
+        auto fn = std::move(typeDone_);
+        typer_ = nullptr; typeDone_ = nullptr; typed_.clear();
+        if (!text.empty() && fn && !fn(text) && !typer_) { typer_ = who; hint_ = hint; typed_ = text; typeDone_ = std::move(fn); }  // не подошло - правим дальше
+        syncFocus();
         animate();
+    }
+    void cancelAll() {                   // Esc: всё недоделанное на этой вкладке забыть
+        if (typer_) cancelInput(typer_);
+        for (auto& b : blocks_) if (onPage(*b) && b->busy()) b->pageClosed();
+        syncFocus();
+        if (open_ && !tracking_) SetTimer(view_, T_CLOSE, 150, nullptr);
+        relayout();
     }
 
     void layout() {
@@ -349,7 +398,9 @@ private:
     }
     void goSleep() {
         for (UINT t : {T_TICK, T_OPEN, T_CLOSE, T_TOAST}) KillTimer(view_, t);
-        endInput(false);
+        if (typer_) parked_ = true;          // черновик переживает сон
+        dropFocus();
+        if (open_) closedAt_ = GetTickCount64();
         clearMouse();
         if (GetCapture() == pad_) ReleaseCapture();
         open_ = toastOn_ = moving_ = tracking_ = false;
@@ -415,6 +466,7 @@ private:
     }
     void buildBlocks() {
         for (auto& b : blocks_) b->stop();
+        stash();
         blocks_.clear();
         { std::lock_guard g(qm_); queue_.clear(); }
         drag_ = nullptr;
@@ -446,11 +498,15 @@ private:
         if (on) {
             toastOn_ = false;
             KillTimer(view_, T_TOAST);
-            if (GetTickCount64() - closedAt_ > 10000 && page_) { page_ = 0; tabX_ = 0; pageT_ = 1; }  // давно закрыт - начинаем с плеера
+            const ULONGLONG away = GetTickCount64() - closedAt_;
+            bool keep = false;                   // недоделанное ждёт на своём месте, но не вечно
+            for (auto& b : blocks_) if (onPage(*b) && unfinished(*b)) { if (away < 30 * 60000) keep = true; else { if (typing(b.get())) stash(); b->pageClosed(); } }
+            if (away > 10000 && page_ && !keep) { page_ = 0; tabX_ = 0; pageT_ = 1; }  // давно закрыт - начинаем с плеера
         } else {
             closedAt_ = GetTickCount64();
-            endInput(false);
-            for (auto& b : blocks_) if (onPage(*b)) b->pageClosed();
+            if (typer_) parked_ = true;
+            dropFocus();
+            for (auto& b : blocks_) if (onPage(*b) && !unfinished(*b)) b->pageClosed();
             clearMouse();
         }
         relayout();
@@ -520,7 +576,12 @@ private:
             });
             if (GetCapture() == pad_) ReleaseCapture();
             animate();
-            if (fire) { auto f = fire->click; f(); }
+            if (fire) {
+                auto f = fire->click;
+                f();
+                if (open_ && typer_ && parked_ && onPage(*typer_) && busyHere()) parked_ = false;   // вернулись к делу - вернулся и ввод
+                syncFocus();
+            }
             POINT c; GetCursorPos(&c);           // отпустили ползунок уже за краем острова
             if (open_ && WindowFromPoint(c) != pad_) SetTimer(view_, T_CLOSE, 320, nullptr);
             return 0;
@@ -533,9 +594,9 @@ private:
             for (auto& b : blocks_) if ((!open_ || !onPage(*b)) && std::wstring(b->page()) == L"плеер" && b->wheel(GET_WHEEL_DELTA_WPARAM(wp))) break;
             return 0;
         case WM_CHAR:
-            if (!typer_) return 0;
-            if (wp == 13) endInput(true);
-            else if (wp == 27) endInput(false);
+            if (wp == 27) { cancelAll(); return 0; }
+            if (!typer_ || parked_) return 0;
+            if (wp == 13) submit();
             else if (wp == 8) { if (!typed_.empty()) typed_.pop_back(); }
             else if (wp == 127) typed_.clear();
             else if (wp == 22) {                // Ctrl+V
@@ -549,7 +610,12 @@ private:
             } else if (wp >= 32 && typed_.size() < 900) typed_ += (wchar_t)wp;
             animate();
             return 0;
-        case WM_KILLFOCUS: endInput(false); return 0;
+        case WM_KILLFOCUS:                       // кликнули мимо или переключились на другое окно
+            if (!focus_) return 0;
+            focus_ = false;
+            if (typer_) parked_ = true;
+            if (!menu_) setOpen(false);
+            return 0;
         case WM_RBUTTONUP: showMenu(); return 0;
         case WM_PAINT: ValidateRect(pad_, nullptr); return 0;
         }
@@ -649,7 +715,7 @@ private:
             if (wp == T_OPEN) setOpen(true);
             else if (wp == T_CLOSE) {
                 POINT p; GetCursorPos(&p);
-                if (!menu_ && !pinned_ && !typer_ && WindowFromPoint(p) != pad_) setOpen(false);
+                if (!menu_ && !pinned_ && !focus_ && !(typer_ && !parked_) && WindowFromPoint(p) != pad_) setOpen(false);
             }
             else if (wp == T_TOAST) { toastOn_ = false; relayout(); }
             else if (wp == T_CHECK1 || wp == T_CHECK2 || wp == T_CHECK3) checkFullscreen();

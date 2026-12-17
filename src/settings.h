@@ -9,6 +9,7 @@ struct Settings {
     bool onlyYandex = false;  // показывать только приложение Яндекс Музыка
     bool gpu = false;         // рисовать видеокартой вместо процессора (больше памяти)
     int scale = 100;          // размер в процентах
+    std::wstring noteKey = L"Win+Alt+N";  // сочетание для новой заметки, пусто - без него
     bool clips = true;        // помнить скопированное
     bool overVideo = true;    // поверх полноэкранного видео остаётся свёрнутый вид
     std::wstring source;      // откуда расписание: istu, адрес сайта РУЗ, ical или own (своё); пусто - не выбрано
@@ -19,7 +20,7 @@ struct Settings {
     int top = 6;              // отступ сверху
     int offset = 0;           // сдвиг от центра по горизонтали
     std::wstring monitor;     // имя вида \\.\DISPLAY1, пусто - основной
-    std::vector<std::wstring> blocks{L"clock", L"player", L"volume", L"launcher", L"lessons", L"labs", L"clipboard"};
+    std::vector<std::wstring> blocks{L"clock", L"player", L"volume", L"launcher", L"lessons", L"labs", L"clipboard", L"notes"};
     std::vector<std::wstring> launch;
 
     std::wstring path;
