@@ -8,6 +8,7 @@ struct Settings {
     bool hideFullscreen = true;
     bool onlyYandex = false;  // показывать только приложение Яндекс Музыка
     bool gpu = false;         // рисовать видеокартой вместо процессора (больше памяти)
+    bool chipAll = true;      // свёрнутый вид: время, пара и трек вместе; иначе что-то одно
     int scale = 100;          // размер в процентах
     std::wstring noteKey = L"Win+Alt+N";  // сочетание для новой заметки, пусто - без него
     bool clips = true;        // помнить скопированное
@@ -27,6 +28,7 @@ struct Settings {
     std::wstring path;
     void load();              // создаёт файл при первом запуске
     void save();
+    void saveLaunch();        // раздел [launch]
     void saveGroup();         // только то, что касается расписания
 };
 

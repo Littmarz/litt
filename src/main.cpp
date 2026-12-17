@@ -2,6 +2,7 @@
 #include "block.h"
 #include "fullscreen.h"
 #include "media.h"
+#include "menu.h"
 #include <mutex>
 #include <shellscalingapi.h>
 #include <wtsapi32.h>
@@ -44,6 +45,7 @@ public:
     }
     void cancelInput(Block* owner) override { if (typing(owner)) { typer_ = nullptr; parked_ = false; typed_.clear(); typeDone_ = nullptr; } }
     void draft(Block* owner, const std::wstring& hint, const std::wstring& text) override { drafts_[draftKey(owner, hint)] = text; }
+    std::wstring typed(Block* owner) override { return typing(owner) ? typed_ : L""; }
     bool typing(Block* owner) override { return typer_ && typer_ == owner; }
     void show(Block* b) override {
         if (sleep_) return;
@@ -76,7 +78,7 @@ public:
         }
         return h;
     }
-    bool onChip(Block* b) override { return chip_ == b; }
+    bool onChip(Block* b) override { return cfg_.chipAll || chip_ == b; }
     void animate() override { moving_ = true; }
     void invalidate(Rect r) override {
         if (!part_) { dirty_ = r; part_ = true; return; }
@@ -125,6 +127,7 @@ private:
     UINT closeDelay_ = 320;
     HWND full_ = nullptr;               // полноэкранное окно на мониторе острова
     bool video_ = false, asking_ = false;
+    MenuWindow popup_;                  // меню по правому клику
     Block* chip_ = nullptr;             // кого показывает свёрнутый вид
     Block* typer_ = nullptr;            // кто сейчас принимает текст
     bool parked_ = false;               // остров закрыли посреди ввода: текст лежит и ждёт
@@ -169,13 +172,14 @@ private:
         GetDpiForMonitor(mon_, MDT_EFFECTIVE_DPI, &dx, &dy);
         scale_ = dx / 96.f * cfg_.scale / 100.f;
     }
+    HWND top() const { return popup_.shown() ? popup_.window() : HWND_TOPMOST; }   // открытое меню остаётся выше острова
     void place() {
         MONITORINFO mi{sizeof mi};
         GetMonitorInfoW(mon_, &mi);
         const int w = (int)std::ceil(kCanvasW * scale_), h = (int)std::ceil(canvasH_ * scale_);
         px_ = (mi.rcMonitor.left + mi.rcMonitor.right - w) / 2 + (int)(cfg_.offset * scale_);
         py_ = mi.rcWork.top;
-        SetWindowPos(view_, HWND_TOPMOST, px_, py_, w, h, SWP_NOACTIVATE | SWP_NOREDRAW);
+        SetWindowPos(view_, top(), px_, py_, w, h, SWP_NOACTIVATE | SWP_NOREDRAW);
     }
     Rect shape() const {
         const float cx = kCanvasW / 2, t = cfg_.top + y_.v;
@@ -185,7 +189,7 @@ private:
         const float w = w_.target, h = h_.target;
         const int x = px_ + (int)std::lround((kCanvasW - w) / 2 * scale_), y = py_ + (int)std::lround(cfg_.top * scale_);
         const int pw = (int)std::lround(w * scale_), ph = (int)std::lround(h * scale_), r = (int)std::lround(radius(h) * 2 * scale_);
-        SetWindowPos(pad_, HWND_TOPMOST, x, y, pw, ph, SWP_NOACTIVATE | SWP_NOREDRAW);
+        SetWindowPos(pad_, top(), x, y, pw, ph, SWP_NOACTIVATE | SWP_NOREDRAW);
         SetWindowRgn(pad_, CreateRoundRectRgn(0, 0, pw + 1, ph + 1, r, r), FALSE);
     }
     static float radius(float h) { return std::min(h / 2, 26.f); }
@@ -285,7 +289,7 @@ private:
         chip_ = nullptr;
         for (auto& b : blocks_) if (b->chipRank() > (chip_ ? chip_->chipRank() : 0)) chip_ = b.get();
         float cw = 20;
-        if (chip_) for (Side s : {Side::Left, Side::Center, Side::Right}) cw += chip_->chipWidth(s);
+        for (auto& b : blocks_) if (onChip(b.get())) for (Side s : {Side::Left, Side::Center, Side::Right}) cw += b->chipWidth(s);
         cw = std::max(cw, 48.f);
         const float tw = open_ ? kPanelW : toastOn_ ? toastW_ : cw, th = open_ ? panelH_ : kPillH;
         if (open_ && th < h_.target - 1 && tracking_) closeDelay_ = 2500;  // панель сжалась под курсором: не торопимся закрывать
@@ -338,12 +342,17 @@ private:
         gfx_.dc()->SetTransform(D2D1::Matrix3x2F::Identity());
     }
     void drawChips(Rect line, float a) {
-        if (!chip_) return;
-        const float lw = chip_->chipWidth(Side::Left), cw = chip_->chipWidth(Side::Center), rw = chip_->chipWidth(Side::Right);
-        const float lx = line.left + 8, rx = line.right - 8 - rw, mx = (lx + lw + rx) / 2 - cw / 2;
-        if (lw > 0) chip_->drawChip(Side::Left, {lx, line.top, lx + lw, line.bottom}, a);
-        if (cw > 0) chip_->drawChip(Side::Center, {mx, line.top, mx + cw, line.bottom}, a);
-        if (rw > 0) chip_->drawChip(Side::Right, {rx, line.top, rx + rw, line.bottom}, a);
+        float lw = 0, cw = 0, rw = 0;
+        for (auto& b : blocks_) if (onChip(b.get())) { lw += b->chipWidth(Side::Left); cw += b->chipWidth(Side::Center); rw += b->chipWidth(Side::Right); }
+        float lx = line.left + 8, rx = line.right - 8 - rw, mx = (lx + lw + rx) / 2 - cw / 2;
+        for (auto& b : blocks_)
+            for (Side s : {Side::Left, Side::Center, Side::Right}) {
+                const float w = onChip(b.get()) ? b->chipWidth(s) : 0;
+                if (w <= 0) continue;
+                float& x = s == Side::Left ? lx : s == Side::Center ? mx : rx;
+                b->drawChip(s, {x, line.top, x + w, line.bottom}, a);
+                x += w;
+            }
     }
     void draw(const Rect* part = nullptr) {
         if (!gfx_.begin(scale_, part)) return;
@@ -483,7 +492,7 @@ private:
         if (video_ == on) return;
         video_ = on;
         if (sleep_) return;
-        if (on) { setOpen(false); SetWindowPos(view_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); movePad(); }
+        if (on) { setOpen(false); SetWindowPos(view_, top(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); movePad(); }
         relayout();
     }
     void checkSoon() {           // игры меняют размер окна не сразу: проверяем сейчас и ещё дважды, потом тишина
@@ -591,6 +600,7 @@ private:
             if (open_ && !drag_) SetTimer(view_, T_CLOSE, closeDelay_, nullptr);
             return 0;
         case WM_LBUTTONDOWN: {
+            if (popup_.shown()) { popup_.close(); return 0; }
             if (!open_) { KillTimer(view_, T_OPEN); setOpen(true); return 0; }
             const auto p = toCanvas(lp);
             if (Zone* z = zoneAt(p)) {
@@ -637,6 +647,7 @@ private:
         case WM_CHAR:
             if (wp == 27) { cancelAll(); return 0; }
             if (!typer_ || parked_) return 0;
+            layoutDirty_ = true;                 // список под полем мог измениться от набранного
             if (wp == 13) submit();
             else if (wp == 8) { if (!typed_.empty()) typed_.pop_back(); }
             else if (wp == 127) typed_.clear();
@@ -657,10 +668,82 @@ private:
             if (typer_) parked_ = true;
             if (!menu_) setOpen(false);
             return 0;
-        case WM_RBUTTONUP: showMenu(); return 0;
+        case WM_RBUTTONUP: openMenu(open_ ? zoneAt(toCanvas(lp)) : nullptr, false); return 0;
         case WM_PAINT: ValidateRect(pad_, nullptr); return 0;
         }
         return DefWindowProcW(pad_, m, wp, lp);
+    }
+
+    // ---------- меню ----------
+    void openMenu(const Zone* on, bool tray) {
+        if (popup_.shown()) { popup_.close(); return; }
+        Menu::Row extra;                     // строка того, по чему кликнули: «Убрать из приложений»
+        if (on && on->menuClick) { extra.title = on->menu; extra.action = true; extra.act = on->menuClick; }
+        KillTimer(view_, T_OPEN);
+        POINT p; GetCursorPos(&p);
+        float size = scale_;
+        if (tray) {                          // у экрана со значком может быть свой масштаб
+            UINT dx = 96, dy = 96;
+            GetDpiForMonitor(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &dx, &dy);
+            size = dx / 96.f * cfg_.scale / 100.f;
+        }
+        menu_ = true;                        // пока меню открыто, остров не сворачивается и не раскрывается сам
+        popup_.open(p, size, !cfg_.gpu, [this, extra](Menu& m) { fillMenu(m, extra); }, [this] {
+            menu_ = false;
+            if (open_) SetTimer(view_, T_CLOSE, 320, nullptr);
+        });
+    }
+    // Настройки применяются сразу, остров при этом не закрывается.
+    enum class Redo { Nothing, Blocks, Place, Full };
+    void change(Redo what) {
+        cfg_.save();
+        if (what == Redo::Blocks) { buildBlocks(); if (!sleep_) for (auto& b : blocks_) b->start(); }
+        if (what == Redo::Place) { pickMonitor(); if (!sleep_) { place(); rebuildGfx(); movePad(); } }
+        if (!sleep_) relayout();
+        if (what == Redo::Full) { full_ = nullptr; asking_ = false; checkFullscreen(); }
+    }
+    void flip(Menu& m, const wchar_t* title, bool& v, Redo what) { m.rows.push_back({title, v, [this, &v, what] { v = !v; change(what); }}); }
+    struct Screen { std::wstring first, second; bool main; };
+    static std::vector<Screen> monitors() {   // имя и размер
+        std::vector<Screen> v;
+        EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR h, HDC, LPRECT, LPARAM lp) -> BOOL {
+            MONITORINFOEXW mi{}; mi.cbSize = sizeof mi;
+            DEVMODEW dm{}; dm.dmSize = sizeof dm;
+            if (GetMonitorInfoW(h, &mi) && EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm))
+                ((decltype(v)*)lp)->push_back({mi.szDevice, std::to_wstring(dm.dmPelsWidth) + L"×" + std::to_wstring(dm.dmPelsHeight), (mi.dwFlags & MONITORINFOF_PRIMARY) != 0});
+            return TRUE;
+        }, (LPARAM)&v);
+        return v;
+    }
+    void fillMenu(Menu& m, const Menu::Row& extra) {
+        m.rows.clear();
+        if (extra.act) m.rows.push_back(extra);
+        flip(m, L"Раскрывать при наведении", cfg_.hover, Redo::Nothing);
+        flip(m, L"Всегда видны время и пара", cfg_.chipAll, Redo::Blocks);
+        flip(m, L"Живой эквалайзер", cfg_.bars, Redo::Nothing);
+        flip(m, L"Только Яндекс Музыка", cfg_.onlyYandex, Redo::Blocks);
+        flip(m, L"Помнить скопированное", cfg_.clips, Redo::Blocks);
+        flip(m, L"Прятаться в полном экране", cfg_.hideFullscreen, Redo::Full);
+        flip(m, L"Оставаться поверх видео", cfg_.overVideo, Redo::Full);
+        m.rows.push_back({L"Запускать вместе с Windows", autostartEnabled(), [this] { setAutostart(!autostartEnabled()); }});
+        Menu::Row tabs{L"Вкладки"}, size{L"Размер"}, mon{L"Монитор"};
+        for (auto& t : kTabs)
+            tabs.picks.push_back({t.page, !tabOff(t.page), [this, k = std::wstring(t.key)] { if (!std::erase(cfg_.tabs, k)) cfg_.tabs.push_back(k); change(Redo::Blocks); }});
+        for (int s : {85, 100, 115, 130, 150})
+            size.picks.push_back({std::to_wstring(s) + L"%", cfg_.scale == s, [this, s] { cfg_.scale = s; change(Redo::Place); }});
+        tabs.side = std::to_wstring(cfg_.tabs.size()) + L" из " + std::to_wstring(ARRAYSIZE(kTabs));
+        size.side = std::to_wstring(cfg_.scale) + L"%";
+        m.rows.push_back(tabs); m.rows.push_back(size);
+        if (const auto v = monitors(); v.size() > 1) {
+            for (size_t i = 0; i < v.size() && i < 3; ++i)
+                mon.picks.push_back({v[i].second, cfg_.monitor == v[i].first || (cfg_.monitor.empty() && v[i].main), [this, n = v[i].first] { cfg_.monitor = n; change(Redo::Place); }});
+            for (auto& p : mon.picks) if (p.on) mon.side = p.text;
+            m.rows.push_back(mon);
+        }
+        m.foot = {{L"litt.ini", false, [this] { ShellExecuteW(nullptr, L"open", cfg_.path.c_str(), nullptr, nullptr, SW_SHOWNORMAL); }},
+                    {L"перечитать", false, [this] { reload(); }},
+                    {sleep_ & S_HIDDEN ? L"показать" : L"скрыть", false, [this] { setSleep(S_HIDDEN, !(sleep_ & S_HIDDEN)); }},
+                    {L"выход", false, [this] { DestroyWindow(view_); }}};
     }
 
     // ---------- трей ----------
@@ -673,69 +756,6 @@ private:
         wcscpy_s(n.szTip, L"Litt");
         Shell_NotifyIconW(op, &n);
     }
-    void showMenu() {
-        if (menu_) return;
-        menu_ = true;
-        enum { HOVER = 1, BARS, FULLSCR, VIDEO, ONLYYA, CLIPS, HIDE, AUTORUN, EDIT, RELOAD, QUIT, TABS = 50, SCALE = 100, MON = 300 };
-        HMENU m = CreatePopupMenu(), sz = CreatePopupMenu(), mn = CreatePopupMenu(), tb = CreatePopupMenu();
-        auto add = [](HMENU h, int id, const std::wstring& t, bool on = false) { AppendMenuW(h, MF_STRING | (on ? MF_CHECKED : 0), id, t.c_str()); };
-        for (int s : {85, 100, 115, 130, 150}) add(sz, SCALE + s - 85, std::to_wstring(s) + L"%", cfg_.scale == s);
-        std::vector<std::wstring> mons{L""};
-        add(mn, MON, L"Основной", cfg_.monitor.empty());
-        EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR h, HDC, LPRECT, LPARAM lp) -> BOOL {
-            MONITORINFOEXW mi{}; mi.cbSize = sizeof mi;
-            if (GetMonitorInfoW(h, &mi)) ((std::vector<std::wstring>*)lp)->push_back(mi.szDevice);
-            return TRUE;
-        }, (LPARAM)&mons);
-        for (size_t i = 1; i < mons.size(); ++i) {
-            DEVMODEW dm{}; dm.dmSize = sizeof dm;
-            EnumDisplaySettingsW(mons[i].c_str(), ENUM_CURRENT_SETTINGS, &dm);
-            add(mn, MON + (int)i, std::to_wstring(dm.dmPelsWidth) + L"×" + std::to_wstring(dm.dmPelsHeight) + L"  " + mons[i].substr(4), cfg_.monitor == mons[i]);
-        }
-        add(m, HIDE, sleep_ & S_HIDDEN ? L"Показать Litt" : L"Скрыть Litt");
-        AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-        add(m, HOVER, L"Раскрывать при наведении", cfg_.hover);
-        add(m, BARS, L"Живой эквалайзер", cfg_.bars);
-        add(m, ONLYYA, L"Только приложение Яндекс Музыка", cfg_.onlyYandex);
-        add(m, CLIPS, L"Помнить скопированное", cfg_.clips);
-        add(m, FULLSCR, L"Прятаться в полном экране", cfg_.hideFullscreen);
-        add(m, VIDEO, L"Оставаться поверх видео", cfg_.overVideo);
-        for (int i = 0; i < (int)ARRAYSIZE(kTabs); ++i) add(tb, TABS + i, kTabs[i].title, !tabOff(kTabs[i].page));
-        AppendMenuW(m, MF_POPUP, (UINT_PTR)tb, L"Вкладки");
-        AppendMenuW(m, MF_POPUP, (UINT_PTR)sz, L"Размер");
-        AppendMenuW(m, MF_POPUP, (UINT_PTR)mn, L"Монитор");
-        AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-        add(m, EDIT, L"Открыть файл настроек");
-        add(m, RELOAD, L"Перечитать настройки");
-        add(m, AUTORUN, L"Запускать вместе с Windows", autostartEnabled());
-        AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-        add(m, QUIT, L"Выход");
-        POINT p; GetCursorPos(&p);
-        SetForegroundWindow(view_);  // без этого меню не закрывается по клику мимо
-        const int id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, view_, nullptr);
-        PostMessageW(view_, WM_NULL, 0, 0);
-        DestroyMenu(m);
-        menu_ = false;
-        if (open_) SetTimer(view_, T_CLOSE, 320, nullptr);
-        bool save = true;
-        if (id == HIDE) { setSleep(S_HIDDEN, !(sleep_ & S_HIDDEN)); save = false; }
-        else if (id == HOVER) cfg_.hover = !cfg_.hover;
-        else if (id == BARS) cfg_.bars = !cfg_.bars;
-        else if (id == ONLYYA) cfg_.onlyYandex = !cfg_.onlyYandex;
-        else if (id == CLIPS) cfg_.clips = !cfg_.clips;
-        else if (id == FULLSCR) cfg_.hideFullscreen = !cfg_.hideFullscreen;
-        else if (id == VIDEO) cfg_.overVideo = !cfg_.overVideo;
-        else if (id == AUTORUN) { setAutostart(!autostartEnabled()); save = false; }
-        else if (id == EDIT) { ShellExecuteW(nullptr, L"open", cfg_.path.c_str(), nullptr, nullptr, SW_SHOWNORMAL); save = false; }
-        else if (id == RELOAD) { reload(); save = false; }
-        else if (id == QUIT) { DestroyWindow(view_); return; }
-        else if (id >= MON) cfg_.monitor = mons[id - MON];
-        else if (id >= SCALE) cfg_.scale = id - SCALE + 85;
-        else if (id >= TABS) { const std::wstring k = kTabs[id - TABS].key; if (!std::erase(cfg_.tabs, k)) cfg_.tabs.push_back(k); }
-        else save = false;
-        if (save) { cfg_.save(); reload(); }
-    }
-
     LRESULT view(UINT m, WPARAM wp, LPARAM lp) {
         if (m == msgTaskbar_ && m) { tray(NIM_ADD); return 0; }
         if (m == msgShell_ && m) {
@@ -756,7 +776,7 @@ private:
                 return 0;
             }
             KillTimer(view_, wp);
-            if (wp == T_OPEN) setOpen(true);
+            if (wp == T_OPEN) { if (!menu_) setOpen(true); }
             else if (wp == T_CLOSE) {
                 POINT p; GetCursorPos(&p);
                 if (!menu_ && !pinned_ && !focus_ && !(typer_ && !parked_) && WindowFromPoint(p) != pad_) setOpen(false);
@@ -765,7 +785,7 @@ private:
             else if (wp == T_CHECK1 || wp == T_CHECK2 || wp == T_CHECK3) checkFullscreen();
             return 0;
         case WM_TRAY:
-            if (LOWORD(lp) == WM_RBUTTONUP) showMenu();
+            if (LOWORD(lp) == WM_RBUTTONUP) openMenu(nullptr, true);
             else if (LOWORD(lp) == WM_LBUTTONUP) setSleep(S_HIDDEN, !(sleep_ & S_HIDDEN));
             return 0;
         case WM_BAR:
@@ -811,10 +831,6 @@ int App::run(HINSTANCE inst, bool logOn) {
     inst_ = inst; logOn_ = logOn; self_ = this;
     QueryPerformanceFrequency(&freq_);
     cfg_.load();
-
-    // Тёмное меню, как в остальной системе.
-    if (HMODULE ux = LoadLibraryExW(L"uxtheme.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32))
-        if (auto mode = (int(WINAPI*)(int))GetProcAddress(ux, MAKEINTRESOURCEA(135))) mode(2);
 
     WNDCLASSEXW c{sizeof c};
     c.hInstance = inst;

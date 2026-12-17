@@ -129,6 +129,7 @@ void Settings::load() {
     subgroup = num(L"subgroup", 0);
     noteKey = str(L"island", L"noteKey", L"Win+Alt+N");
     clips = num(L"clips", 1) != 0;
+    chipAll = num(L"chipAll", 1) != 0;
     overVideo = num(L"overVideo", 1) != 0;
     blocks = split(order, L',');
     tabs = split(str(L"island", L"tabs", L"player,study,pocket"), L',');
@@ -145,6 +146,7 @@ void Settings::save() {
     put(L"bars", bars ? L"1" : L"0");
     put(L"hideFullscreen", hideFullscreen ? L"1" : L"0");
     put(L"clips", clips ? L"1" : L"0");
+    put(L"chipAll", chipAll ? L"1" : L"0");
     put(L"overVideo", overVideo ? L"1" : L"0");
     put(L"onlyYandex", onlyYandex ? L"1" : L"0");
     put(L"scale", std::to_wstring(scale));
@@ -152,6 +154,11 @@ void Settings::save() {
     std::wstring on;
     for (auto& t : tabs) on += (on.empty() ? L"" : L",") + t;
     put(L"tabs", on);
+}
+
+void Settings::saveLaunch() {
+    for (size_t i = 0; i < 8; ++i)
+        WritePrivateProfileStringW(L"launch", std::to_wstring(i + 1).c_str(), i < launch.size() ? launch[i].c_str() : nullptr, path.c_str());
 }
 
 void Settings::saveGroup() {

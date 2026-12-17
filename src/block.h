@@ -26,13 +26,14 @@ struct Host {
     virtual void input(Block* owner, std::wstring hint, std::function<bool(const std::wstring&)> done) = 0;
     virtual void cancelInput(Block* owner) = 0;  // бросить ввод этого блока вместе с черновиком
     virtual void draft(Block* owner, const std::wstring& hint, const std::wstring& text) = 0;  // подложить черновик к следующему input
+    virtual std::wstring typed(Block* owner) = 0;  // что уже набрано, для поиска по ходу ввода
     virtual bool typing(Block* owner) = 0;       // идёт ввод или лежит незаконченный
     virtual void show(Block* b) = 0;             // раскрыть остров на вкладке блока
     virtual void close() = 0;
     virtual void drawInput(Rect r, float size, float alpha) = 0;
     // Сколько высоты осталось блоку на вкладке, чтобы остров не разрастался. Спрашивать может только один блок на вкладку.
     virtual float room(Block* b) = 0;
-    virtual bool onChip(Block* b) = 0;           // сейчас именно этот блок показан в свёрнутом виде
+    virtual bool onChip(Block* b) = 0;           // блок сейчас показан в свёрнутом виде
 };
 
 // Область, реагирующая на мышь. hover и press (0..1) анимируются сами.
@@ -43,6 +44,8 @@ struct Zone {
     std::function<void(float frac, bool done)> drag;  // для ползунков: доля ширины 0..1
     float hover = 0, press = 0;
     bool over = false, down = false;
+    std::wstring menu;                      // своя строка в меню по правому клику
+    std::function<void()> menuClick;
 };
 
 struct Block {
@@ -64,7 +67,7 @@ struct Block {
     virtual float panelHeight() { return 0; }          // высота в раскрытом виде, 0 - не показывать
     virtual void layout(Rect) {}                       // расставить zones
     virtual void drawPanel(Rect, float /*alpha*/) {}
-    virtual int chipRank() { return 0; }               // свёрнутый вид показывает один блок, у кого число больше; 0 - нечего
+    virtual int chipRank() { return 0; }               // в режиме «что-то одно» свёрнутый вид показывает блок, у кого число больше; 0 - нечего
     virtual float chipWidth(Side) { return 0; }        // ширина в свёрнутом виде, 0 - не показывать
     virtual void drawChip(Side, Rect, float /*alpha*/) {}
 

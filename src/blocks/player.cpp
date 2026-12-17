@@ -93,7 +93,7 @@ public:
     int chipRank() override { return chipVisible() ? 2 : 0; }
     float chipWidth(Side s) override {
         if (!chipVisible()) return 0;
-        return s != Side::Center ? 26.f : cur_.title.empty() ? 8.f : std::min(host.gfx().textWidth(cur_.title, 12.f), 150.f) + 14;
+        return s != Side::Center ? 26.f : host.cfg().chipAll ? 0.f : cur_.title.empty() ? 8.f : std::min(host.gfx().textWidth(cur_.title, 12.f), 150.f) + 14;
     }
     void drawChip(Side s, Rect r, float a) override {
         auto& g = host.gfx();
@@ -186,7 +186,7 @@ private:
     }
     void openYandex() {
         for (auto& p : host.cfg().launch)
-            if (p.find(L"Яндекс Музыка") != std::wstring::npos) { ShellExecuteW(nullptr, nullptr, p.c_str(), nullptr, nullptr, SW_SHOWNORMAL); return; }
+            if (p.find(L"Яндекс Музыка") != std::wstring::npos || p.find(L"yandex.desktop.music") != std::wstring::npos) { ShellExecuteW(nullptr, nullptr, p.c_str(), nullptr, nullptr, SW_SHOWNORMAL); return; }
         ShellExecuteW(nullptr, nullptr, L"https://music.yandex.ru", nullptr, nullptr, SW_SHOWNORMAL);
     }
 
