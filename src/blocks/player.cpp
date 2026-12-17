@@ -1,0 +1,258 @@
+// Плеер: Яндекс Музыка и всё остальное, что видно в системных медиасессиях.
+#include "../audio.h"
+#include "../block.h"
+#include "../media.h"
+
+class PlayerBlock : public Block {
+public:
+    explicit PlayerBlock(Host& h) : Block(h), media_([this](const MediaState& s) { host.post([this, s] { onMedia(s); }); }) {
+        zones.resize(5);
+        zones[kPrev].click = [this] { dir_ = -1; media_.prev(); };
+        zones[kToggle].click = [this] { if (m_.has) media_.toggle(); else openYandex(); };
+        zones[kNext].click = [this] { dir_ = 1; media_.next(); };
+        zones[kSeek].drag = [this](float f, bool done) {
+            seek_ = f;
+            if (done) { m_.pos = f * m_.end; m_.stamp = GetTickCount64(); media_.seek(m_.pos); seek_ = -1; }
+            host.animate();
+        };
+        zones[kCover].click = [this] { if (!m_.has || m_.yandex()) openYandex(); };
+    }
+
+    void start() override {
+        awake_ = true;
+        media_.start(host.cfg().onlyYandex);
+        audio_.start([this] { host.post([this] { if (awake_) audio_.reopen(); }); });
+    }
+    void stop() override {
+        awake_ = false;
+        media_.stop();
+        audio_.stop();
+        for (auto& b : bar_) b = 0;
+        quiet_ = true;   // после сна не показываем трек как новый
+    }
+    void releaseGfx() override { cur_.drop(); old_.drop(); }
+
+    // ---- раскрытый вид ----
+    float panelHeight() override { return m_.has ? 122.f : 50.f; }
+    void layout(Rect r) override {
+        const bool has = m_.has;
+        zones[kCover].r = has ? rectWH(r.left, r.top + 4, 80, 80) : Rect{};
+        const float x = r.left + 94, y = r.top + 67;
+        zones[kPrev].r = rectWH(x - 4, y - 16, 32, 32);
+        zones[kToggle].r = has ? rectWH(x + 32, y - 17, 34, 34) : rectWH(r.right - 34, r.top + 8, 34, 34);
+        zones[kNext].r = rectWH(x + 70, y - 16, 32, 32);
+        zones[kSeek].r = {r.left + 40, r.top + 96, r.right - 40, r.top + 118};
+        zones[kPrev].on = has && m_.canPrev;
+        zones[kNext].on = has && m_.canNext;
+        zones[kSeek].on = has && m_.canSeek && m_.end > 0;
+        zones[kCover].on = has;
+    }
+    void drawPanel(Rect r, float a) override {
+        auto& g = host.gfx();
+        if (!m_.has) {
+            g.icon(Icon::Note, r.left + 16, r.top + 25, 22, fade(theme::faint, a));
+            g.text(L"Ничего не играет", {r.left + 40, r.top + 6, r.right - 44, r.top + 26}, 13.5f, fade(theme::text, a), Align::Left, theme::ui, 600);
+            g.text(L"открыть Яндекс Музыку", {r.left + 40, r.top + 25, r.right - 44, r.top + 43}, 11, fade(theme::dim, a), Align::Left, theme::mono);
+            playButton(a, false);
+            return;
+        }
+        // Мягкий свет от обложки позади плеера.
+        const Rect gr{r.left - 16, r.top - 40, r.right + 16, r.bottom + 40};
+        const float t = smooth(trans_);
+        g.glow(old_.glowBmp(g), gr, a * .34f * (1 - t));
+        g.glow(cur_.glowBmp(g), gr, a * .34f * t * smooth(cur_.fade));
+
+        drawTrack(old_, r, a * (1 - t), -dir_ * 22 * t, 1 - .12f * t);
+        drawTrack(cur_, r, a * t, dir_ * 22 * (1 - t), .88f + .12f * t);
+
+        for (int i : {kPrev, kNext}) {
+            auto& z = zones[i];
+            const float cx = (z.r.left + z.r.right) / 2, cy = (z.r.top + z.r.bottom) / 2, k = z.on ? 1.f : .3f;
+            g.circle(cx, cy, 15, fade(ColorF(1, 1, 1, .1f), a * z.hover * k));
+            g.icon(i == kPrev ? Icon::Prev : Icon::Next, cx + (i == kPrev ? -2 : 2) * z.press, cy, 20, fade(theme::text, a * k * (.82f + .18f * z.hover)));
+        }
+        playButton(a, m_.playing);
+
+        g.text(source(), {zones[kNext].r.right + 8, zones[kNext].r.top, r.right, zones[kNext].r.bottom}, 10, fade(theme::faint, a), Align::Right, theme::mono);
+
+        const double pos = seek_ >= 0 ? seek_ * m_.end : m_.now();
+        const Rect z = zones[kSeek].r;
+        const float cy = (z.top + z.bottom) / 2, hot = zones[kSeek].on ? std::max(zones[kSeek].hover, zones[kSeek].press) : 0, h = 3 + 2 * hot;
+        Rect bar{z.left, cy - h / 2, z.right, cy + h / 2};
+        g.fill(bar, h / 2, fade(ColorF(1, 1, 1, .13f), a));
+        if (m_.end > 0) {
+            bar.right = lerp(bar.left, bar.right, clamp01((float)(pos / m_.end)));
+            if (width(bar) > 1) g.fill(bar, std::min(h, width(bar)) / 2, fade(theme::accent, a));
+            g.circle(bar.right, cy, 5.5f * hot, fade(theme::text, a * hot));
+        }
+        g.text(timeText(pos), {r.left, z.top, z.left - 6, z.bottom}, 10.5f, fade(theme::dim, a), Align::Left, theme::mono);
+        if (m_.end > 0) g.text(timeText(m_.end), {z.right + 2, z.top, r.right, z.bottom}, 10.5f, fade(theme::dim, a), Align::Right, theme::mono);
+    }
+
+    // ---- свёрнутый вид ----
+    float chipWidth(Side s) override {
+        if (!chipVisible()) return 0;
+        return s == Side::Left ? 26.f : s == Side::Right ? 26.f : 0.f;
+    }
+    void drawChip(Side s, Rect r, float a) override {
+        auto& g = host.gfx();
+        const float cy = (r.top + r.bottom) / 2;
+        a *= m_.playing ? 1.f : .55f;
+        if (s == Side::Left) { cover(cur_, rectWH(r.left, cy - 11, 22, 22), 7, a); return; }
+        barsRect_ = {r.right - 22, r.top + 5, r.right + 1, r.bottom - 5};
+        for (int i = 0; i < 4; ++i) {
+            const float h = 3 + 12 * (m_.playing ? bar_[i] : 0.f), x = r.right - 20 + i * 5.f;
+            g.fill({x, cy - h / 2, x + 3, cy + h / 2}, 1.5f, fade(m_.playing ? theme::accent : theme::dim, a));
+        }
+    }
+
+    bool step(float dt) override {
+        bool mv = approach(morph_, m_.playing ? 1.f : 0.f, dt, 18);
+        if (trans_ < 1) { trans_ = std::min(1.f, trans_ + dt / .42f); mv = true; if (trans_ >= 1) { old_ = {}; dir_ = 1; } }
+        if (cur_.art && cur_.fade < 1) { cur_.fade = std::min(1.f, cur_.fade + dt / .25f); mv = true; }
+        return mv;
+    }
+    UINT tick(bool open) override {
+        if (!m_.has) return 0;
+        if (open) {
+            if (!m_.playing) return 0;
+            const double p = m_.now();  // ровно к смене секунды на счётчике
+            return (UINT)((1 - (p - std::floor(p))) * 1000 / m_.rate) + 10;
+        }
+        if (m_.playing) return host.cfg().bars ? 70u : 0u;
+        const ULONGLONG idle = GetTickCount64() - paused_;
+        return idle < kHideAfter ? (UINT)(kHideAfter - idle) + 20 : 0;
+    }
+    void onTick() override {
+        if (!m_.playing) { if (chipWas_ != chipVisible()) { chipWas_ = chipVisible(); host.relayout(); } return; }
+        if (host.isOpen()) {  // только строка с прогрессом
+            const Rect z = zones[kSeek].r;
+            host.invalidate({z.left - 42, z.top, z.right + 42, z.bottom});
+            return;
+        }
+        // Полоски идут от настоящего звука. Масштаб подстраивается, чтобы жили и при тихой музыке.
+        const float raw = audio_.peak();
+        top_ = std::max({raw, top_ * .985f, .0004f});
+        const float p = std::pow(clamp01(raw / top_), 1.3f);
+        static const float gain[4] = {.72f, 1.f, .86f, .6f}, fall[4] = {.52f, .62f, .46f, .56f};
+        bool moved = false;
+        for (int i = 0; i < 4; ++i) {
+            seed_ = seed_ * 1664525u + 1013904223u;
+            const float target = clamp01(p * gain[i] * (.55f + .6f * (seed_ >> 24) / 255.f));
+            const float v = target > bar_[i] ? lerp(bar_[i], target, .75f) : lerp(bar_[i], target, fall[i]);
+            moved = moved || std::fabs(v - bar_[i]) > .02f;
+            bar_[i] = v;
+        }
+        if (moved) host.invalidate(barsRect_);
+    }
+
+private:
+    enum { kPrev, kToggle, kNext, kSeek, kCover };
+    static constexpr ULONGLONG kHideAfter = 60000;  // через минуту паузы остаются только часы
+
+    struct Track {
+        std::wstring title, artist;
+        std::shared_ptr<Art> art;
+        ComPtr<ID2D1Bitmap1> big, glow;
+        float fade = 0;
+        void drop() { big.Reset(); glow.Reset(); }
+        ID2D1Bitmap1* bmp(Gfx& g) { if (!big && art) big = g.bitmap(Art::kSize, Art::kSize, art->px.data()); return big.Get(); }
+        ID2D1Bitmap1* glowBmp(Gfx& g) { if (!glow && art) glow = g.bitmap(Art::kGlow, Art::kGlow, art->glow.data()); return glow.Get(); }
+    };
+
+    MediaState m_;
+    Track cur_, old_;
+    float trans_ = 1, morph_ = 0, seek_ = -1, bar_[4]{}, top_ = 0;
+    Rect barsRect_{};
+    int dir_ = 1;
+    unsigned seed_ = 7;
+    bool awake_ = false, quiet_ = true, chipWas_ = false;
+    ULONGLONG paused_ = 0;
+    Audio audio_;
+    Media media_;  // последним: его поток не должен пережить остальные поля
+
+    bool chipVisible() const { return m_.has && (m_.playing || GetTickCount64() - paused_ < kHideAfter); }
+
+    std::wstring source() const {
+        if (m_.yandex()) return L"яндекс музыка";
+        std::wstring s = m_.app;
+        if (auto e = s.find(L'!'); e != std::wstring::npos) s.resize(e);
+        if (auto d = s.rfind(L".exe"); d != std::wstring::npos) s.resize(d);
+        CharLowerW(s.data());
+        return s.size() > 22 ? s.substr(0, 22) : s;
+    }
+    void openYandex() {
+        for (auto& p : host.cfg().launch)
+            if (p.find(L"Яндекс Музыка") != std::wstring::npos) { ShellExecuteW(nullptr, nullptr, p.c_str(), nullptr, nullptr, SW_SHOWNORMAL); return; }
+        ShellExecuteW(nullptr, nullptr, L"https://music.yandex.ru", nullptr, nullptr, SW_SHOWNORMAL);
+    }
+
+    void onMedia(const MediaState& s) {
+        if (!awake_) return;
+        const bool had = m_.has, changed = s.title != m_.title || s.artist != m_.artist, wasPlaying = m_.playing;
+        if (wasPlaying && !s.playing) paused_ = GetTickCount64();
+        if (!had && s.has && !s.playing) paused_ = GetTickCount64() - kHideAfter;  // давно стоящая пауза чипа не заслуживает
+        m_ = s;
+        if (changed && s.has) {
+            old_ = std::move(cur_);
+            cur_ = {};
+            cur_.title = s.title; cur_.artist = s.artist;
+            trans_ = had && !quiet_ ? 0.f : 1.f;
+        }
+        if (s.art != cur_.art) {
+            // Новая обложка приходит чуть позже названия; до неё держим место пустым.
+            if (!changed || s.art != old_.art) { cur_.art = s.art; cur_.drop(); cur_.fade = 0; }
+            else { cur_.art = s.art; cur_.fade = 1; }
+        }
+        chipWas_ = chipVisible();
+        host.relayout();
+        if (changed && s.has && s.playing && !quiet_ && !host.isOpen()) trackToast();
+        quiet_ = false;
+    }
+
+    void trackToast() {
+        auto& g = host.gfx();
+        const std::wstring t = cur_.title, ar = cur_.artist;
+        const float tw = g.textWidth(t, 12.5f, theme::ui, 600), aw = ar.empty() ? 0 : g.textWidth(ar, 12.5f);
+        const float w = std::clamp(tw + aw + 60, 170.f, 380.f);
+        host.toast(w, 3200, [this, t, ar, tw](Rect r, float a) {
+            auto& g = host.gfx();
+            cover(cur_, rectWH(r.left + 5, (r.top + r.bottom) / 2 - 11, 22, 22), 7, a);
+            r.left += 36; r.right -= 14;
+            const float w1 = std::min(tw + 2, width(r));
+            g.text(t, {r.left, r.top, r.left + w1, r.bottom}, 12.5f, fade(theme::text, a), Align::Left, theme::ui, 600);
+            if (r.right - r.left - w1 > 24) g.text(ar, {r.left + w1 + 8, r.top, r.right, r.bottom}, 12.5f, fade(theme::dim, a));
+        });
+    }
+    void cover(Track& t, Rect r, float rad, float a) {
+        auto& g = host.gfx();
+        const float f = t.art ? smooth(t.fade) : 0;
+        if (f < 1) {
+            g.fill(r, rad, fade(ColorF(0x1c1f1e), a));
+            g.icon(Icon::Note, (r.left + r.right) / 2, (r.top + r.bottom) / 2, width(r) * .55f, fade(theme::faint, a * (1 - f)));
+        }
+        g.image(t.bmp(g), r, rad, a * f);
+    }
+    void drawTrack(Track& t, Rect r, float a, float dx, float k) {
+        if (a <= .003f || (t.title.empty() && t.artist.empty())) return;
+        auto& g = host.gfx();
+        const float s = 40 * k * (1 + .02f * zones[kCover].hover), cx = r.left + 40, cy = r.top + 44;
+        const Rect c{cx - s, cy - s, cx + s, cy + s};
+        cover(t, c, 14 * k, a);
+        g.stroke(inflate(c, -.5f), 13.5f * k, fade(ColorF(1, 1, 1, .08f), a));
+        const float x = r.left + 94 + dx;
+        g.text(t.title, {x, r.top + 5, r.right + std::min(dx, 0.f), r.top + 27}, 15.5f, fade(theme::text, a), Align::Left, theme::ui, 600);
+        g.text(t.artist, {x, r.top + 26, r.right + std::min(dx, 0.f), r.top + 45}, 12.5f, fade(theme::dim, a));
+    }
+    void playButton(float a, bool) {
+        auto& g = host.gfx();
+        auto& z = zones[kToggle];
+        const float cx = (z.r.left + z.r.right) / 2, cy = (z.r.top + z.r.bottom) / 2, r = 17 * (1 + .05f * z.hover - .1f * z.press);
+        g.circle(cx, cy, r, fade(theme::accent, a * (.92f + .08f * z.hover)));
+        const ColorF ink(0x07110b);
+        const float m = m_.has ? morph_ : 0;
+        g.icon(Icon::Play, cx + .5f, cy, 19 * (1 - .4f * m), fade(ink, a * (1 - m)));
+        g.icon(Icon::Pause, cx, cy, 19 * (.6f + .4f * m), fade(ink, a * m));
+    }
+};
+REGISTER_BLOCK(player, PlayerBlock)

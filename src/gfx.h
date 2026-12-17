@@ -1,0 +1,51 @@
+// Тонкая обёртка над Direct2D + DirectComposition.
+#pragma once
+#include "common.h"
+
+enum class Align { Left, Center, Right };
+enum class Icon { Play, Pause, Next, Prev, Volume, VolumeLow, Mute, Bolt, Note };
+
+class Gfx {
+public:
+    bool create(HWND hwnd, UINT w, UINT h, bool warp);  // w,h в пикселях
+    void destroy();
+    bool ready() const { return (bool)dc_; }
+    bool begin(float scale, const Rect* part = nullptr);  // part - перерисовать только этот прямоугольник
+    HRESULT end();                                       // показывает кадр, ждёт vsync
+    bool partialOk() const { return full_ >= 2; }        // оба буфера уже содержат целый кадр
+
+    void text(const std::wstring& s, Rect r, float size, ColorF c, Align a = Align::Left,
+              const wchar_t* font = theme::ui, int weight = 400);
+    float textWidth(const std::wstring& s, float size, const wchar_t* font = theme::ui, int weight = 400);
+    void fill(Rect r, float radius, ColorF c);
+    void stroke(Rect r, float radius, ColorF c, float w = 1.f);
+    void circle(float x, float y, float r, ColorF c);
+    void ring(float x, float y, float r, float from, float to, ColorF c, float w);  // доли оборота 0..1
+    void icon(Icon i, float cx, float cy, float size, ColorF c);
+    void image(ID2D1Bitmap1* b, Rect r, float radius, float alpha);
+    void glow(ID2D1Bitmap1* b, Rect r, float alpha);     // размытая подсветка с растворением вниз и вбок
+    void pushClip(Rect r, float radius, float alpha = 1.f);
+    void popClip();
+    ComPtr<ID2D1Bitmap1> bitmap(UINT w, UINT h, const void* bgraPremul);
+    ID2D1DeviceContext* dc() { return dc_.Get(); }
+
+private:
+    struct Cached { std::wstring key; ComPtr<IDWriteTextLayout> layout; };
+    IDWriteTextLayout* layout(const std::wstring& s, float size, const wchar_t* font, int weight, float w, Align a);
+    ID2D1SolidColorBrush* brush(ColorF c);
+
+    int full_ = 0;
+    RECT dirty_{};
+    bool part_ = false;
+    ComPtr<ID3D11Device> d3d_;
+    ComPtr<ID2D1Factory3> d2d_;
+    ComPtr<ID2D1DeviceContext> dc_;
+    ComPtr<IDXGISwapChain1> swap_;
+    ComPtr<IDCompositionDevice> comp_;
+    ComPtr<IDCompositionTarget> target_;
+    ComPtr<IDCompositionVisual> visual_;
+    ComPtr<IDWriteFactory> dw_;
+    ComPtr<ID2D1SolidColorBrush> brush_;
+    ComPtr<ID2D1StrokeStyle> round_;
+    std::vector<Cached> cache_;
+};

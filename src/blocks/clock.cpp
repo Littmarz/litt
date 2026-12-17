@@ -1,0 +1,75 @@
+// Часы, дата и заряд. В свёрнутом виде: время по центру, батарея справа, если заряжается или садится.
+#include "../block.h"
+
+class ClockBlock : public Block {
+public:
+    using Block::Block;
+    void start() override { readPower(false); }
+    void powerChanged() override { readPower(true); }
+
+    float chipWidth(Side s) override {
+        if (s == Side::Center) return 46;
+        if (s == Side::Right && showBattery()) return 40;
+        return 0;
+    }
+    void drawChip(Side s, Rect r, float a) override {
+        if (s == Side::Center) host.gfx().text(clock(), r, 12.5f, fade(theme::text, a), Align::Center, theme::mono, 500);
+        else battery(r, a, Align::Center);
+    }
+
+    float panelHeight() override { return 24; }
+    void drawPanel(Rect r, float a) override {
+        auto& g = host.gfx();
+        SYSTEMTIME t; GetLocalTime(&t);
+        wchar_t d[64];
+        GetDateFormatEx(L"ru-RU", 0, &t, L"ddd, d MMMM", d, 64, nullptr);
+        g.text(d, r, 11, fade(theme::dim, a), Align::Left, theme::mono);
+        g.text(clock(), r, 13, fade(theme::text, a), Align::Center, theme::mono, 600);
+        if (has_) battery(r, a, Align::Right);
+    }
+    UINT tick(bool) override {
+        SYSTEMTIME t; GetLocalTime(&t);
+        return (60 - t.wSecond) * 1000 - t.wMilliseconds + 20;
+    }
+
+private:
+    bool has_ = false, ac_ = false;
+    int pct_ = 0;
+
+    bool showBattery() const { return has_ && ((ac_ && pct_ < 95) || (!ac_ && pct_ <= 20)); }
+    static std::wstring clock() {
+        SYSTEMTIME t; GetLocalTime(&t);
+        wchar_t b[16]; swprintf_s(b, L"%02d:%02d", t.wHour, t.wMinute);
+        return b;
+    }
+    void readPower(bool notify) {
+        SYSTEM_POWER_STATUS p;
+        if (!GetSystemPowerStatus(&p)) return;
+        const bool ac = p.ACLineStatus == 1, before = showBattery(), plugged = ac && !ac_, had = has_;
+        has_ = p.BatteryFlag != 128 && p.BatteryFlag != 255 && p.BatteryLifePercent <= 100;
+        ac_ = ac;
+        pct_ = p.BatteryLifePercent;
+        if (before != showBattery()) host.relayout();
+        else if (notify) host.animate();
+        if (notify && had && has_ && plugged) {
+            const int pct = pct_;
+            host.toast(176, 2200, [this, pct](Rect r, float a) {
+                auto& g = host.gfx();
+                g.icon(Icon::Bolt, r.left + 18, (r.top + r.bottom) / 2, 15, fade(theme::accent, a));
+                r.left += 32; r.right -= 14;
+                g.text(L"Зарядка", r, 12.5f, fade(theme::text, a), Align::Left, theme::ui, 600);
+                g.text(std::to_wstring(pct) + L"%", r, 12, fade(theme::accent, a), Align::Right, theme::mono);
+            });
+        }
+    }
+    void battery(Rect r, float a, Align al) {
+        auto& g = host.gfx();
+        const auto txt = std::to_wstring(pct_) + L"%";
+        const ColorF c = fade(ac_ ? theme::accent : pct_ <= 20 ? theme::warn : theme::dim, a);
+        const float tw = g.textWidth(txt, 11, theme::mono), w = tw + (ac_ ? 13.f : 0.f);
+        const float x = al == Align::Right ? r.right - w : (r.left + r.right - w) / 2, cy = (r.top + r.bottom) / 2;
+        if (ac_) g.icon(Icon::Bolt, x + 5, cy, 12, c);
+        g.text(txt, {x + w - tw - 1, r.top, x + w + 3, r.bottom}, 11, c, Align::Left, theme::mono);
+    }
+};
+REGISTER_BLOCK(clock, ClockBlock)

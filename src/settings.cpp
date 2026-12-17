@@ -1,0 +1,115 @@
+#include "settings.h"
+#include <knownfolders.h>
+#include <shlobj.h>
+
+std::wstring exeDir() {
+    wchar_t b[MAX_PATH * 2];
+    GetModuleFileNameW(nullptr, b, ARRAYSIZE(b));
+    std::wstring s = b;
+    return s.substr(0, s.find_last_of(L'\\'));
+}
+
+static std::vector<std::wstring> split(const std::wstring& s, wchar_t sep) {
+    std::vector<std::wstring> out;
+    std::wstring cur;
+    for (wchar_t c : s + sep) {
+        if (c != sep) { cur += c; continue; }
+        while (!cur.empty() && cur.front() == L' ') cur.erase(0, 1);
+        while (!cur.empty() && cur.back() == L' ') cur.pop_back();
+        if (!cur.empty()) out.push_back(cur);
+        cur.clear();
+    }
+    return out;
+}
+
+static void writeUtf16(const std::wstring& path, const std::wstring& text) {
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return;
+    DWORD n;
+    WriteFile(f, L"\xFEFF", 2, &n, nullptr);
+    WriteFile(f, text.data(), (DWORD)(text.size() * 2), &n, nullptr);
+    CloseHandle(f);
+}
+
+// Для первого запуска: ищем ярлыки популярных программ в меню "Пуск".
+static std::wstring defaultLaunch() {
+    const wchar_t* names[] = {L"Яндекс Музыка.lnk", L"Google Chrome.lnk", L"Telegram.lnk", L"Telegram Desktop\\Telegram.lnk", L"Discord.lnk",
+                              L"Discord Inc\\Discord.lnk", L"Steam.lnk", L"Steam\\Steam.lnk", L"Visual Studio Code.lnk",
+                              L"Visual Studio Code\\Visual Studio Code.lnk", L"Obsidian.lnk"};
+    std::wstring out, seen;
+    int n = 1;
+    for (auto name : names) {
+        std::wstring file = name;
+        file = file.substr(file.find_last_of(L'\\') + 1);
+        if (seen.find(file) != std::wstring::npos) continue;
+        for (const auto& id : {FOLDERID_Programs, FOLDERID_CommonPrograms}) {
+            PWSTR p = nullptr;
+            if (FAILED(SHGetKnownFolderPath(id, 0, nullptr, &p))) continue;
+            std::wstring full = std::wstring(p) + L"\\" + name;
+            CoTaskMemFree(p);
+            if (GetFileAttributesW(full.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+            out += std::to_wstring(n++) + L"=" + full + L"\r\n";
+            seen += file + L"|";
+            break;
+        }
+    }
+    return out;
+}
+
+void Settings::load() {
+    path = exeDir() + L"\\island.ini";
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES)
+        writeUtf16(path,
+            L"; Настройки острова. После правки: значок в трее -> Перечитать настройки.\r\n"
+            L"[island]\r\nhover=1\r\nbars=1\r\nhideFullscreen=1\r\nonlyYandex=0\r\nscale=100\r\n"
+            L"; 1 - рисовать видеокартой: больше памяти, выгоды обычно нет\r\ngpu=0\r\n"
+            L"; отступ от верхнего края и сдвиг от центра (минус - влево)\r\ntop=6\r\noffset=0\r\n"
+            L"; пусто - основной монитор, иначе имя вида \\\\.\\DISPLAY1\r\nmonitor=\r\n"
+            L"; порядок блоков сверху вниз, лишнее можно убрать\r\nblocks=clock,player,volume,launcher\r\n\r\n"
+            L"; быстрый запуск: ярлыки, программы, папки или ссылки, до 8 штук\r\n[launch]\r\n" + defaultLaunch());
+    auto num = [&](const wchar_t* k, int d) { return (int)GetPrivateProfileIntW(L"island", k, d, path.c_str()); };
+    auto str = [&](const wchar_t* sec, const wchar_t* k, const wchar_t* d) {
+        wchar_t b[1024];
+        GetPrivateProfileStringW(sec, k, d, b, ARRAYSIZE(b), path.c_str());
+        return std::wstring(b);
+    };
+    hover = num(L"hover", 1) != 0;
+    bars = num(L"bars", 1) != 0;
+    hideFullscreen = num(L"hideFullscreen", 1) != 0;
+    onlyYandex = num(L"onlyYandex", 0) != 0;
+    gpu = num(L"gpu", 0) != 0;
+    scale = std::clamp(num(L"scale", 100), 70, 200);
+    top = std::clamp(num(L"top", 6), 0, 400);
+    offset = num(L"offset", 0);
+    monitor = str(L"island", L"monitor", L"");
+    blocks = split(str(L"island", L"blocks", L"clock,player,volume,launcher"), L',');
+    launch.clear();
+    for (int i = 1; i <= 8; ++i) {
+        auto s = str(L"launch", std::to_wstring(i).c_str(), L"");
+        if (!s.empty()) launch.push_back(s);
+    }
+}
+
+void Settings::save() {
+    auto put = [&](const wchar_t* k, const std::wstring& v) { WritePrivateProfileStringW(L"island", k, v.c_str(), path.c_str()); };
+    put(L"hover", hover ? L"1" : L"0");
+    put(L"bars", bars ? L"1" : L"0");
+    put(L"hideFullscreen", hideFullscreen ? L"1" : L"0");
+    put(L"onlyYandex", onlyYandex ? L"1" : L"0");
+    put(L"scale", std::to_wstring(scale));
+    put(L"monitor", monitor);
+}
+
+static const wchar_t* kRun = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+
+bool autostartEnabled() {
+    return RegGetValueW(HKEY_CURRENT_USER, kRun, L"LittmarzIsland", RRF_RT_REG_SZ, nullptr, nullptr, nullptr) == ERROR_SUCCESS;
+}
+
+void setAutostart(bool on) {
+    if (!on) { RegDeleteKeyValueW(HKEY_CURRENT_USER, kRun, L"LittmarzIsland"); return; }
+    wchar_t b[MAX_PATH * 2];
+    GetModuleFileNameW(nullptr, b, ARRAYSIZE(b));
+    std::wstring v = L"\"" + std::wstring(b) + L"\"";
+    RegSetKeyValueW(HKEY_CURRENT_USER, kRun, L"LittmarzIsland", REG_SZ, v.c_str(), (DWORD)((v.size() + 1) * 2));
+}
