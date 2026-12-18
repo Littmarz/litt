@@ -126,6 +126,52 @@ void Gfx::text(const std::wstring& s, Rect r, float size, ColorF c, Align a, con
         dc_->DrawTextLayout({r.left, (r.top + r.bottom - size * 1.6f) / 2}, l, brush(c), D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
 }
 
+IDWriteTextLayout* Gfx::wrapped(const std::wstring& s, float size, float w) {
+    wchar_t k[64];
+    swprintf_s(k, L"|wrap|%.1f|%.0f", size, w);
+    const std::wstring key = s + k;
+    for (size_t i = 0; i < cache_.size(); ++i)
+        if (cache_[i].key == key) {
+            if (i) std::rotate(cache_.begin(), cache_.begin() + i, cache_.begin() + i + 1);
+            return cache_[0].layout.Get();
+        }
+    ComPtr<IDWriteTextFormat> f;
+    if (!dw_ || FAILED(dw_->CreateTextFormat(theme::ui, nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+                                             DWRITE_FONT_STRETCH_NORMAL, size, L"ru-ru", &f))) return nullptr;
+    f->SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK);    // длинное слово без пробелов тоже переносится
+    f->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, size * 1.45f, size * 1.12f);
+    ComPtr<IDWriteTextLayout> l;
+    if (FAILED(dw_->CreateTextLayout(s.c_str(), (UINT32)s.size(), f.Get(), std::max(w, 1.f), 100000, &l))) return nullptr;
+    if (cache_.size() >= 32) cache_.pop_back();
+    cache_.insert(cache_.begin(), {key, l});
+    return l.Get();
+}
+float Gfx::paragraph(const std::wstring& s, Rect r, float size, ColorF c, float scroll) {
+    auto* l = wrapped(s, size, width(r));
+    if (!l) return 0;
+    DWRITE_TEXT_METRICS m{};
+    l->GetMetrics(&m);
+    if (c.a > .003f && !s.empty()) {
+        dc_->PushAxisAlignedClip(r, D2D1_ANTIALIAS_MODE_ALIASED);
+        dc_->DrawTextLayout({r.left, r.top - scroll}, l, brush(c), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+        dc_->PopAxisAlignedClip();
+    }
+    return std::ceil(m.height);
+}
+float Gfx::paragraphHeight(const std::wstring& s, float size, float w) {
+    DWRITE_TEXT_METRICS m{};
+    if (auto* l = wrapped(s, size, w)) l->GetMetrics(&m);
+    return std::ceil(std::max(m.height, size * 1.45f));
+}
+Rect Gfx::caret(const std::wstring& s, float size, float w, size_t pos) {
+    auto* l = wrapped(s, size, w);
+    FLOAT x = 0, y = 0;
+    DWRITE_HIT_TEST_METRICS h{};
+    if (l) l->HitTestTextPosition((UINT32)std::min(pos, s.size()), FALSE, &x, &y, &h);
+    const float lh = size * 1.45f;
+    return {x, y, x + 1.5f, y + (h.height > 0 ? h.height : lh)};
+}
+
 float Gfx::textWidth(const std::wstring& s, float size, const wchar_t* font, int weight) {
     DWRITE_TEXT_METRICS m{};
     if (!dw_) return 0;

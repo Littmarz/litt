@@ -23,7 +23,9 @@ struct Host {
     // Ввод текста. Пока он идёт (или блок отвечает busy()), остров держит фокус и не закрывается от ухода мыши.
     // Клик мимо закрывает остров, но текст остаётся черновиком: тот же блок с той же подсказкой продолжит с него.
     // Esc стирает. done возвращает false, если текст не подошёл: тогда ввод продолжается.
-    virtual void input(Block* owner, std::wstring hint, std::function<bool(const std::wstring&)> done) = 0;
+    // multi: можно несколько строк (Shift+Enter), рисуется drawInputBox. Стрелки, Home, End и Delete работают везде.
+    virtual void input(Block* owner, std::wstring hint, std::function<bool(const std::wstring&)> done, bool multi = false) = 0;
+    virtual void submitInput(Block* owner) = 0;  // как Enter
     virtual void cancelInput(Block* owner) = 0;  // бросить ввод этого блока вместе с черновиком
     virtual void draft(Block* owner, const std::wstring& hint, const std::wstring& text) = 0;  // подложить черновик к следующему input
     virtual std::wstring typed(Block* owner) = 0;  // что уже набрано, для поиска по ходу ввода
@@ -31,6 +33,8 @@ struct Host {
     virtual void show(Block* b) = 0;             // раскрыть остров на вкладке блока
     virtual void close() = 0;
     virtual void drawInput(Rect r, float size, float alpha) = 0;
+    virtual void drawInputBox(Rect r, float size, float alpha) = 0;   // с переносом строк, длинное прокручивается к курсору
+    virtual float inputHeight(Block* owner, float size, float w) = 0;  // высота набранного с переносами
     // Сколько высоты осталось блоку на вкладке, чтобы остров не разрастался. Спрашивать может только один блок на вкладку.
     virtual float room(Block* b) = 0;
     virtual bool onChip(Block* b) = 0;           // блок сейчас показан в свёрнутом виде

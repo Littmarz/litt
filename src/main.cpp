@@ -31,19 +31,22 @@ public:
     Settings& cfg() override { return cfg_; }
     bool isOpen() override { return open_; }
     bool quiet() override { return video_; }
-    void input(Block* owner, std::wstring hint, std::function<bool(const std::wstring&)> done) override {
+    void input(Block* owner, std::wstring hint, std::function<bool(const std::wstring&)> done, bool multi = false) override {
         if (typer_ != owner || hint_ != hint) {
             stash();
             typer_ = owner; hint_ = std::move(hint);
             typed_ = std::move(drafts_[draftKey(owner, hint_)]);
             drafts_.erase(draftKey(owner, hint_));
+            caret_ = typed_.size(); boxScroll_ = 0;
         }
+        multi_ = multi;
         typeDone_ = std::move(done);
         parked_ = false;
         grabFocus();
         animate();
     }
-    void cancelInput(Block* owner) override { if (typing(owner)) { typer_ = nullptr; parked_ = false; typed_.clear(); typeDone_ = nullptr; } }
+    void submitInput(Block* owner) override { if (typing(owner)) { parked_ = false; submit(); } }
+    void cancelInput(Block* owner) override { if (typing(owner)) { typer_ = nullptr; parked_ = false; typed_.clear(); caret_ = 0; typeDone_ = nullptr; } }
     void draft(Block* owner, const std::wstring& hint, const std::wstring& text) override { drafts_[draftKey(owner, hint)] = text; }
     std::wstring typed(Block* owner) override { return typing(owner) ? typed_ : L""; }
     bool typing(Block* owner) override { return typer_ && typer_ == owner; }
@@ -54,18 +57,34 @@ public:
     }
     void close() override { setOpen(false); }
     void drawInput(Rect r, float size, float a) override {
-        const float w = std::min(gfx_.textWidth(typed_, size), width(r) - 6);
-        // Длинный текст прижимаем вправо, чтобы был виден конец.
         if (typed_.empty()) gfx_.text(hint_, {r.left + 5, r.top, r.right, r.bottom}, size, fade(theme::faint, a));
-        else if (gfx_.textWidth(typed_, size) > width(r) - 6) {
-            std::wstring tail = typed_;
-            while (tail.size() > 1 && gfx_.textWidth(tail, size) > width(r) - 6) tail.erase(0, 1);
-            gfx_.text(tail, r, size, fade(theme::text, a));
-        } else gfx_.text(typed_, r, size, fade(parked_ ? theme::dim : theme::text, a));
+        std::wstring s = typed_;
+        for (auto& c : s) if (c == L'\n') c = L' ';
+        // Длинный текст сдвигаем так, чтобы курсор был виден.
+        size_t from = 0;
+        const size_t at = std::min(caret_, s.size());
+        while (from < at && gfx_.textWidth(s.substr(from, at - from), size) > width(r) - 6) ++from;
+        if (!s.empty()) gfx_.text(s.substr(from), r, size, fade(parked_ ? theme::dim : theme::text, a));
         if (parked_) return;                // лежит черновик, продолжить можно кликом
-        const float cy = (r.top + r.bottom) / 2;
+        const float w = std::min(gfx_.textWidth(s.substr(from, at - from), size), width(r) - 6), cy = (r.top + r.bottom) / 2;
         gfx_.fill({r.left + w + 1, cy - size * .65f, r.left + w + 2.5f, cy + size * .65f}, .7f, fade(theme::accent, a));
     }
+    void drawInputBox(Rect r, float size, float a) override {
+        if (typed_.empty()) { gfx_.paragraph(hint_, {r.left + 1, r.top, r.right, r.bottom}, size, fade(theme::faint, a)); boxScroll_ = 0; }
+        const float w = width(r);
+        if (!parked_) {                     // окно поля едет за курсором
+            const Rect c = gfx_.caret(typed_, size, w, caret_);
+            if (c.bottom - boxScroll_ > height(r)) boxScroll_ = c.bottom - height(r);
+            if (c.top < boxScroll_) boxScroll_ = c.top;
+        }
+        boxScroll_ = std::clamp(boxScroll_, 0.f, std::max(0.f, gfx_.paragraphHeight(typed_, size, w) - height(r)));
+        if (!typed_.empty()) gfx_.paragraph(typed_, r, size, fade(parked_ ? theme::dim : theme::text, a), boxScroll_);
+        if (parked_) return;
+        const Rect c = gfx_.caret(typed_, size, w, caret_);
+        const float y = r.top + c.top - boxScroll_;
+        if (y >= r.top - 1 && y + height(c) <= r.bottom + 1) gfx_.fill({r.left + c.left, y + 1, r.left + c.left + 1.5f, y + height(c) - 1}, .7f, fade(theme::accent, a));
+    }
+    float inputHeight(Block* owner, float size, float w) override { return gfx_.paragraphHeight(typing(owner) && !typed_.empty() ? typed_ : hint_, size, w); }
     float room(Block* me) override {
         float h = kPageH;
         bool first = true;
@@ -134,6 +153,9 @@ private:
     bool focus_ = false;                // клавиатура сейчас у острова
     std::map<std::wstring, std::wstring> drafts_;   // тексты остальных полей, которые бросили на полпути
     std::wstring typed_, hint_;
+    size_t caret_ = 0;                  // курсор в typed_
+    bool multi_ = false;
+    float boxScroll_ = 0;
     std::function<bool(const std::wstring&)> typeDone_;
     HWND before_ = nullptr;             // кому вернуть фокус
     LARGE_INTEGER freq_{}, last_{};
@@ -241,9 +263,14 @@ private:
     static std::wstring draftKey(Block* b, const std::wstring& hint) { return std::wstring(b->page()) + L"|" + hint; }
     bool unfinished(Block& b) const { return b.busy() || typer_ == &b; }
     bool busyHere() { for (auto& b : blocks_) if (onPage(*b) && b->busy()) return true; return false; }
+    void put(const std::wstring& s) {    // вставить у курсора, сколько влезет
+        const size_t room = (multi_ ? 20000 : 900) - std::min(typed_.size(), multi_ ? (size_t)20000 : (size_t)900);
+        typed_.insert(caret_, s.substr(0, room));
+        caret_ += std::min(s.size(), room);
+    }
     void stash() {                       // отложить текущий текст, чтобы его поле могло продолжить потом
         if (typer_ && !typed_.empty()) drafts_[draftKey(typer_, hint_)] = typed_;
-        typer_ = nullptr; parked_ = false; typed_.clear(); typeDone_ = nullptr;
+        typer_ = nullptr; parked_ = false; typed_.clear(); caret_ = 0; typeDone_ = nullptr;
     }
     void grabFocus() {
         KillTimer(view_, T_CLOSE);
@@ -268,8 +295,8 @@ private:
         Block* who = typer_;
         const std::wstring text = typed_, hint = hint_;
         auto fn = std::move(typeDone_);
-        typer_ = nullptr; typeDone_ = nullptr; typed_.clear();
-        if (!text.empty() && fn && !fn(text) && !typer_) { typer_ = who; hint_ = hint; typed_ = text; typeDone_ = std::move(fn); }  // не подошло - правим дальше
+        typer_ = nullptr; typeDone_ = nullptr; typed_.clear(); caret_ = 0;
+        if (!text.empty() && fn && !fn(text) && !typer_) { typer_ = who; hint_ = hint; typed_ = text; caret_ = text.size(); typeDone_ = std::move(fn); }  // не подошло - правим дальше
         syncFocus();
         animate();
     }
@@ -648,18 +675,37 @@ private:
             if (wp == 27) { cancelAll(); return 0; }
             if (!typer_ || parked_) return 0;
             layoutDirty_ = true;                 // список под полем мог измениться от набранного
-            if (wp == 13) submit();
-            else if (wp == 8) { if (!typed_.empty()) typed_.pop_back(); }
-            else if (wp == 127) typed_.clear();
+            caret_ = std::min(caret_, typed_.size());
+            if (wp == 13 && multi_ && GetKeyState(VK_SHIFT) < 0) put(L"\n");   // Shift+Enter - новая строка
+            else if (wp == 13 || wp == 10) submit();
+            else if (wp == 8) { if (caret_) typed_.erase(--caret_, 1); }
+            else if (wp == 127) { typed_.erase(0, caret_); caret_ = 0; }          // Ctrl+Backspace: всё до курсора
             else if (wp == 22) {                // Ctrl+V
                 if (OpenClipboard(pad_)) {
+                    std::wstring add;
                     if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) if (auto* t = (const wchar_t*)GlobalLock(h)) {
-                        for (; *t && *t != L'\r' && *t != L'\n' && typed_.size() < 900; ++t) typed_ += *t < 32 ? L' ' : *t;
+                        for (; *t; ++t) {
+                            if (*t == L'\r') continue;
+                            if (*t == L'\n' && !multi_) break;           // в однострочное поле - только первая строка
+                            add += *t < 32 && *t != L'\n' ? L' ' : *t;
+                        }
                         GlobalUnlock(h);
                     }
                     CloseClipboard();
+                    put(add);
                 }
-            } else if (wp >= 32 && typed_.size() < 900) typed_ += (wchar_t)wp;
+            } else if (wp >= 32) put(std::wstring(1, (wchar_t)wp));
+            animate();
+            return 0;
+        case WM_KEYDOWN:
+            if (!typer_ || parked_) break;
+            caret_ = std::min(caret_, typed_.size());
+            if (wp == VK_LEFT) { if (caret_) --caret_; }
+            else if (wp == VK_RIGHT) { if (caret_ < typed_.size()) ++caret_; }
+            else if (wp == VK_HOME) { while (caret_ && typed_[caret_ - 1] != L'\n') --caret_; }
+            else if (wp == VK_END) { while (caret_ < typed_.size() && typed_[caret_] != L'\n') ++caret_; }
+            else if (wp == VK_DELETE) { if (caret_ < typed_.size()) typed_.erase(caret_, 1); layoutDirty_ = true; }
+            else break;
             animate();
             return 0;
         case WM_KILLFOCUS:                       // кликнули мимо или переключились на другое окно

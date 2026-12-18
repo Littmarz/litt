@@ -17,6 +17,10 @@ public:
     void text(const std::wstring& s, Rect r, float size, ColorF c, Align a = Align::Left,
               const wchar_t* font = theme::ui, int weight = 400);
     float textWidth(const std::wstring& s, float size, const wchar_t* font = theme::ui, int weight = 400);
+    // Абзац с переносом строк: рисуется в r, сдвинутый вверх на scroll, и обрезается по r. Возвращает высоту всего текста.
+    float paragraph(const std::wstring& s, Rect r, float size, ColorF c, float scroll = 0);
+    float paragraphHeight(const std::wstring& s, float size, float w);
+    Rect caret(const std::wstring& s, float size, float w, size_t pos);   // где в абзаце стоит курсор, от его левого верхнего угла
     void fill(Rect r, float radius, ColorF c);
     void stroke(Rect r, float radius, ColorF c, float w = 1.f);
     void circle(float x, float y, float r, ColorF c);
@@ -32,6 +36,7 @@ public:
 private:
     struct Cached { std::wstring key; ComPtr<IDWriteTextLayout> layout; };
     IDWriteTextLayout* layout(const std::wstring& s, float size, const wchar_t* font, int weight, float w, Align a);
+    IDWriteTextLayout* wrapped(const std::wstring& s, float size, float w);
     ID2D1SolidColorBrush* brush(ColorF c);
 
     int full_ = 0;
