@@ -1,8 +1,10 @@
 // Заряд беспроводных устройств по Bluetooth: наушники и всё, что само сообщает заряд Windows (то же, что в Параметрах → Bluetooth).
-// Мыши на USB-приёмнике заряд системе не отдают: у каждого производителя свой закрытый протокол, их тут нет.
+// Мыши на USB-приёмнике заряд системе не отдают, у каждого производителя свой протокол. Из них есть только VXE/ATK
+// (приёмник 373B): протокол разобран в открытых проектах OpenVXE, svetikas/battery и vxe-battery-tray.
 #include "../block.h"
 #include <setupapi.h>
 #include <dbt.h>
+#include <hidsdi.h>
 
 namespace {
 // Свойства устройств, как их видит диспетчер устройств
@@ -18,6 +20,59 @@ std::wstring macOf(const std::wstring& id) {
     if (size_t p = id.find(L"DEV_"); p != std::wstring::npos && hex12(p + 4)) return id.substr(p + 4, 12);
     if (size_t p = id.rfind(L"&0&"); p != std::wstring::npos && hex12(p + 3)) return id.substr(p + 3, 12);
     return L"";
+}
+
+// Приёмник VXE/ATK: вендорская коллекция FF02 с отчётами по 17 байт. Шлём ровно один запрос - заряд (команда 04,
+// контрольная сумма 4D-04) - и ждём ответ «08 04 ...», где байт 6 - проценты. Никаких других команд: записи настроек
+// у этих мышей идут командой 07, её тут нет и быть не должно.
+int vxeBattery() {
+    GUID hidGuid;
+    HidD_GetHidGuid(&hidGuid);
+    HDEVINFO h = SetupDiGetClassDevsW(&hidGuid, nullptr, nullptr, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
+    if (h == INVALID_HANDLE_VALUE) return -1;
+    int pct = -1;
+    SP_DEVICE_INTERFACE_DATA d{sizeof d};
+    for (DWORD i = 0; pct < 0 && SetupDiEnumDeviceInterfaces(h, nullptr, &hidGuid, i, &d); ++i) {
+        BYTE buf[1024];
+        auto* det = (SP_DEVICE_INTERFACE_DETAIL_DATA_W*)buf;
+        det->cbSize = sizeof *det;
+        if (!SetupDiGetDeviceInterfaceDetailW(h, &d, det, sizeof buf, nullptr, nullptr)) continue;
+        std::wstring path = det->DevicePath;
+        CharLowerW(path.data());
+        if (path.find(L"vid_373b") == std::wstring::npos) continue;
+        HANDLE f = CreateFileW(det->DevicePath, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
+        if (f == INVALID_HANDLE_VALUE) continue;
+        PHIDP_PREPARSED_DATA pp{};
+        HIDP_CAPS c{};
+        if (HidD_GetPreparsedData(f, &pp)) { HidP_GetCaps(pp, &c); HidD_FreePreparsedData(pp); }
+        if (c.UsagePage == 0xFF02 && c.InputReportByteLength == 17 && c.OutputReportByteLength == 17) {
+            OVERLAPPED rd{}, wr{};
+            rd.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+            wr.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+            BYTE in[17]{}, out[17]{0x08, 0x04};
+            out[16] = 0x4D - 0x04;
+            DWORD n = 0;
+            // Сначала ставим чтение, потом пишем: ответ приходит быстро, и без ждущего чтения он теряется.
+            bool reading = ReadFile(f, in, 17, nullptr, &rd) || GetLastError() == ERROR_IO_PENDING;
+            if (reading && (WriteFile(f, out, 17, nullptr, &wr) || GetLastError() == ERROR_IO_PENDING) && GetOverlappedResult(f, &wr, &n, TRUE)) {
+                const ULONGLONG until = GetTickCount64() + 5000;      // мышь иногда отвечает через пару секунд, а спящая не отвечает - тогда просто без неё
+                while (reading && GetTickCount64() < until) {
+                    if (WaitForSingleObject(rd.hEvent, (DWORD)(until - GetTickCount64())) != WAIT_OBJECT_0) break;
+                    if (!GetOverlappedResult(f, &rd, &n, FALSE)) break;
+                    if (n == 17 && in[0] == 0x08 && in[1] == 0x04 && in[6] <= 100) { pct = in[6]; break; }
+                    ResetEvent(rd.hEvent);
+                    reading = ReadFile(f, in, 17, nullptr, &rd) || GetLastError() == ERROR_IO_PENDING;
+                }
+            }
+            CancelIoEx(f, nullptr);
+            GetOverlappedResult(f, &rd, &n, TRUE);
+            CloseHandle(rd.hEvent);
+            CloseHandle(wr.hEvent);
+        }
+        CloseHandle(f);
+    }
+    SetupDiDestroyDeviceInfoList(h);
+    return pct;
 }
 
 std::vector<Gadget> scan() {
@@ -48,6 +103,7 @@ std::vector<Gadget> scan() {
         SetupDiDestroyDeviceInfoList(h);
     }
     std::erase_if(all, [](auto& g) { return !g.on || g.pct < 0 || g.name.empty(); });
+    if (int m = vxeBattery(); m >= 0) all.push_back({L"vxe", L"Мышь", m, true, false});
     return all;
 }
 }
@@ -120,6 +176,8 @@ private:
     HWND wnd_{};
     std::vector<Gadget> list_;
     bool busy_ = false;
+    Gadget mouse_;
+    ULONGLONG mouseAt_ = 0;
 
     static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (auto* b = (GadgetsBlock*)GetWindowLongPtrW(h, GWLP_USERDATA)) {
@@ -136,6 +194,11 @@ private:
             ((Host*)c)->post([v = std::move(v)]() mutable {
                 if (!me) return;
                 me->busy_ = false;
+                // Уснувшая мышь не отвечает: ещё 10 минут показываем последний ответ, чтобы строка не мигала.
+                const ULONGLONG now = GetTickCount64();
+                auto mouse = std::find_if(v.begin(), v.end(), [](auto& g) { return g.mac == L"vxe"; });
+                if (mouse != v.end()) { me->mouse_ = *mouse; me->mouseAt_ = now; }
+                else if (me->mouseAt_ && now - me->mouseAt_ < 600000) v.push_back(me->mouse_);
                 const bool same = v.size() == me->list_.size() && std::equal(v.begin(), v.end(), me->list_.begin(), [](auto& a, auto& b) { return a.mac == b.mac && a.pct == b.pct && a.name == b.name; });
                 if (same) return;
                 me->list_ = std::move(v);

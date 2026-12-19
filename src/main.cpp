@@ -766,7 +766,7 @@ private:
         if (extra.act) m.rows.push_back(extra);
         flip(m, L"Раскрывать при наведении", cfg_.hover, Redo::Nothing);
         flip(m, L"Всегда видны время и пара", cfg_.chipAll, Redo::Blocks);
-        flip(m, L"Заряд наушников", cfg_.devices, Redo::Blocks);
+        flip(m, L"Заряд устройств", cfg_.devices, Redo::Blocks);
         flip(m, L"Живой эквалайзер", cfg_.bars, Redo::Nothing);
         flip(m, L"Только Яндекс Музыка", cfg_.onlyYandex, Redo::Blocks);
         flip(m, L"Помнить скопированное", cfg_.clips, Redo::Blocks);
