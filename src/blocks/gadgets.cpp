@@ -1,0 +1,147 @@
+// Заряд беспроводных устройств по Bluetooth: наушники и всё, что само сообщает заряд Windows (то же, что в Параметрах → Bluetooth).
+// Мыши на USB-приёмнике заряд системе не отдают: у каждого производителя свой закрытый протокол, их тут нет.
+#include "../block.h"
+#include <setupapi.h>
+#include <dbt.h>
+
+namespace {
+// Свойства устройств, как их видит диспетчер устройств
+const DEVPROPKEY kName = {{0xa45c254e, 0xdf1c, 0x4efd, {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}}, 14};       // FriendlyName
+const DEVPROPKEY kConnected = {{0x83da6326, 0x97a6, 0x4088, {0x94, 0x53, 0xa1, 0x92, 0x3f, 0x57, 0x3b, 0x29}}, 15};  // подключено сейчас
+const DEVPROPKEY kBattery = {{0x104ea319, 0x6ee2, 0x4701, {0xbd, 0x47, 0x8d, 0xdb, 0xf4, 0x25, 0xbb, 0xe5}}, 2};     // DEVPKEY_Bluetooth_Battery
+
+struct Gadget { std::wstring mac, name; int pct = -1; bool on = false, audio = false; };
+
+// Адрес устройства в коде экземпляра: BTHENUM\DEV_5C5E0A10D956\... или ...&0&5C5E0A10D956_C00000000
+std::wstring macOf(const std::wstring& id) {
+    auto hex12 = [&](size_t p) { return p + 12 <= id.size() && std::all_of(id.begin() + p, id.begin() + p + 12, iswxdigit); };
+    if (size_t p = id.find(L"DEV_"); p != std::wstring::npos && hex12(p + 4)) return id.substr(p + 4, 12);
+    if (size_t p = id.rfind(L"&0&"); p != std::wstring::npos && hex12(p + 3)) return id.substr(p + 3, 12);
+    return L"";
+}
+
+std::vector<Gadget> scan() {
+    std::vector<Gadget> all;
+    auto at = [&](const std::wstring& mac) -> Gadget& {
+        for (auto& g : all) if (g.mac == mac) return g;
+        all.push_back({mac});
+        return all.back();
+    };
+    for (const wchar_t* bus : {L"BTHENUM", L"BTHLE"}) {
+        HDEVINFO h = SetupDiGetClassDevsW(nullptr, bus, nullptr, DIGCF_ALLCLASSES | DIGCF_PRESENT);
+        if (h == INVALID_HANDLE_VALUE) continue;
+        SP_DEVINFO_DATA d{sizeof d};
+        for (DWORD i = 0; SetupDiEnumDeviceInfo(h, i, &d); ++i) {
+            wchar_t id[512];
+            if (!SetupDiGetDeviceInstanceIdW(h, &d, id, 512, nullptr)) continue;
+            const std::wstring s = id, mac = macOf(s);
+            if (mac.empty()) continue;
+            DEVPROPTYPE t;
+            BYTE b[512]{};
+            Gadget& g = at(mac);
+            if (s.find(L"{0000110B") != std::wstring::npos || s.find(L"{0000111E") != std::wstring::npos) g.audio = true;   // звук и гарнитура
+            if (SetupDiGetDevicePropertyW(h, &d, &kBattery, &t, b, sizeof b, nullptr, 0) && t == DEVPROP_TYPE_BYTE && b[0] <= 100) g.pct = b[0];
+            if (s.find(L"\\DEV_") == std::wstring::npos) continue;   // имя и связь берём у самого устройства, а не у его служб
+            if (SetupDiGetDevicePropertyW(h, &d, &kConnected, &t, b, sizeof b, nullptr, 0) && t == DEVPROP_TYPE_BOOLEAN) g.on = g.on || b[0] != 0;
+            if (SetupDiGetDevicePropertyW(h, &d, &kName, &t, b, sizeof b - 2, nullptr, 0) && t == DEVPROP_TYPE_STRING && g.name.empty()) g.name = (const wchar_t*)b;
+        }
+        SetupDiDestroyDeviceInfoList(h);
+    }
+    std::erase_if(all, [](auto& g) { return !g.on || g.pct < 0 || g.name.empty(); });
+    return all;
+}
+}
+
+class GadgetsBlock : public Block {
+public:
+    explicit GadgetsBlock(Host& h) : Block(h) { me = this; }
+    ~GadgetsBlock() override { stop(); if (me == this) me = nullptr; }
+    const wchar_t* page() override { return L""; }
+    bool pinnedChip() override { return !list_.empty(); }
+
+    // Читаем при запуске и пробуждении, раз в 3 минуты и когда что-то подключили или отключили. Во сне - никогда.
+    void start() override {
+        if (!host.cfg().devices || wnd_) return;
+        static const ATOM cls = [] {
+            WNDCLASSW c{};
+            c.lpfnWndProc = proc; c.hInstance = GetModuleHandleW(nullptr); c.lpszClassName = L"LittGadgets";
+            return RegisterClassW(&c);
+        }();
+        // Обычное скрытое окно, а не HWND_MESSAGE: сообщения о подключении устройств рассылаются только им.
+        wnd_ = CreateWindowExW(WS_EX_TOOLWINDOW, MAKEINTATOM(cls), L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+        if (wnd_) SetWindowLongPtrW(wnd_, GWLP_USERDATA, (LONG_PTR)this);
+        read();
+    }
+    void stop() override {
+        if (!wnd_) return;
+        DestroyWindow(wnd_);
+        wnd_ = nullptr;
+    }
+    UINT tick(bool) override { return host.cfg().devices ? 180000 : 0; }
+    void onTick() override { read(); }
+
+    float panelHeight() override { return list_.size() * kRow; }
+    void drawPanel(Rect r, float a) override {
+        auto& g = host.gfx();
+        for (size_t i = 0; i < list_.size(); ++i) {
+            const auto& d = list_[i];
+            const Rect row = rectWH(r.left, r.top + i * kRow, width(r), kRow);
+            const bool low = d.pct <= kLow;
+            const float cy = (row.top + row.bottom) / 2;
+            g.icon(d.audio ? Icon::Headphones : Icon::Device, row.left + 7, cy, 14, fade(theme::dim, a));
+            g.text(d.name, {row.left + 20, row.top, row.right - 48, row.bottom}, 11, fade(theme::dim, a), Align::Left, theme::mono);
+            g.text(std::to_wstring(d.pct) + L"%", row, 11, fade(low ? theme::warn : theme::dim, a), Align::Right, theme::mono);
+        }
+    }
+    float chipWidth(Side s) override {
+        if (s != Side::Right || list_.empty()) return 0;
+        float w = 4;
+        for (auto& d : list_) w += 15 + host.gfx().textWidth(std::to_wstring(d.pct) + L"%", 11, theme::mono) + 6;
+        return w;
+    }
+    void drawChip(Side, Rect r, float a) override {   // приглушённо, а когда садится - цветом
+        auto& g = host.gfx();
+        float x = r.left + 4;
+        const float cy = (r.top + r.bottom) / 2;
+        for (auto& d : list_) {
+            const auto t = std::to_wstring(d.pct) + L"%";
+            const ColorF c = fade(d.pct <= kLow ? theme::warn : theme::faint, a);
+            g.icon(d.audio ? Icon::Headphones : Icon::Device, x + 6, cy, 13, d.pct <= kLow ? c : fade(theme::dim, a * .8f));
+            const float tw = g.textWidth(t, 11, theme::mono);
+            g.text(t, {x + 14, r.top, x + 14 + tw + 2, r.bottom}, 11, d.pct <= kLow ? c : fade(theme::dim, a), Align::Left, theme::mono);
+            x += 15 + tw + 6;
+        }
+    }
+
+private:
+    static constexpr float kRow = 20;
+    static constexpr int kLow = 20;
+    static inline GadgetsBlock* me = nullptr;
+    HWND wnd_{};
+    std::vector<Gadget> list_;
+    bool busy_ = false;
+
+    static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+        if (auto* b = (GadgetsBlock*)GetWindowLongPtrW(h, GWLP_USERDATA)) {
+            if (m == WM_DEVICECHANGE && w == DBT_DEVNODES_CHANGED) { SetTimer(h, 1, 2500, nullptr); return TRUE; }   // подождать, пока устройство договорится с системой
+            if (m == WM_TIMER) { KillTimer(h, 1); b->read(); return 0; }
+        }
+        return DefWindowProcW(h, m, w, l);
+    }
+    void read() {
+        if (busy_ || !host.cfg().devices) return;
+        busy_ = true;
+        if (!TrySubmitThreadpoolCallback([](PTP_CALLBACK_INSTANCE, void* c) {
+            auto v = scan();
+            ((Host*)c)->post([v = std::move(v)]() mutable {
+                if (!me) return;
+                me->busy_ = false;
+                const bool same = v.size() == me->list_.size() && std::equal(v.begin(), v.end(), me->list_.begin(), [](auto& a, auto& b) { return a.mac == b.mac && a.pct == b.pct && a.name == b.name; });
+                if (same) return;
+                me->list_ = std::move(v);
+                me->host.relayout();
+            });
+        }, &host, nullptr)) busy_ = false;
+    }
+};
+REGISTER_BLOCK(gadgets, GadgetsBlock)

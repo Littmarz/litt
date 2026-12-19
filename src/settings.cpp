@@ -90,7 +90,7 @@ void Settings::load() {
             L"; 1 - рисовать видеокартой: больше памяти, выгоды обычно нет\r\ngpu=0\r\n"
             L"; отступ от верхнего края и сдвиг от центра (минус - влево)\r\ntop=6\r\noffset=0\r\n"
             L"; пусто - основной монитор, иначе имя вида \\\\.\\DISPLAY1\r\nmonitor=\r\n"
-            L"; порядок блоков сверху вниз, лишнее можно убрать\r\nblocks=clock,player,volume,launcher,lessons,labs,notes,clipboard\r\nseen=clipboard,notes\r\n"
+            L"; порядок блоков сверху вниз, лишнее можно убрать\r\nblocks=clock,gadgets,player,volume,launcher,lessons,labs,notes,clipboard\r\nseen=clipboard,notes,gadgets\r\n"
             L"; какие вкладки показывать: плеер, учёба, карман\r\ntabs=player,study,pocket\r\n"
             L"; новая заметка из любого места, пусто - выключить\r\nnoteKey=Win+Alt+N\r\n"
             L"; расписание: проще выбрать в самом острове, вкладка «учёба»; подгруппа 0 - обе\r\nsource=\r\ncalendar=\r\ngroup=\r\ngroupName=\r\nsubgroup=0\r\n\r\n"
@@ -113,7 +113,7 @@ void Settings::load() {
     std::wstring order = str(L"island", L"blocks", L"clock,player,volume,launcher,lessons,labs");
     // Блоки новых версий дописываем в старый файл один раз: если потом убрать их из blocks, они не вернутся.
     std::wstring seen = str(L"island", L"seen", L"");
-    for (const std::wstring n : {L"clipboard", L"notes"}) {
+    for (const std::wstring n : {L"clipboard", L"notes", L"gadgets"}) {
         const auto old = split(seen, L','), have = split(order, L',');
         if (std::find(old.begin(), old.end(), n) != old.end()) continue;
         if (std::find(have.begin(), have.end(), n) == have.end()) order += L"," + n;
@@ -130,6 +130,7 @@ void Settings::load() {
     noteKey = str(L"island", L"noteKey", L"Win+Alt+N");
     clips = num(L"clips", 1) != 0;
     chipAll = num(L"chipAll", 1) != 0;
+    devices = num(L"devices", 1) != 0;
     overVideo = num(L"overVideo", 1) != 0;
     blocks = split(order, L',');
     tabs = split(str(L"island", L"tabs", L"player,study,pocket"), L',');
@@ -147,6 +148,7 @@ void Settings::save() {
     put(L"hideFullscreen", hideFullscreen ? L"1" : L"0");
     put(L"clips", clips ? L"1" : L"0");
     put(L"chipAll", chipAll ? L"1" : L"0");
+    put(L"devices", devices ? L"1" : L"0");
     put(L"overVideo", overVideo ? L"1" : L"0");
     put(L"onlyYandex", onlyYandex ? L"1" : L"0");
     put(L"scale", std::to_wstring(scale));

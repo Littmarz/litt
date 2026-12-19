@@ -293,6 +293,18 @@ void Gfx::icon(Icon i, float cx, float cy, float size, ColorF c) {
         }
         break;
     case Icon::Bolt: poly({P(13.5f, 4), P(7, 13), P(11.3f, 13), P(10.5f, 20), P(17, 11), P(12.7f, 11)}); break;
+    case Icon::Headphones: {
+        ComPtr<ID2D1PathGeometry> g; ComPtr<ID2D1GeometrySink> s;
+        if (SUCCEEDED(d2d_->CreatePathGeometry(&g)) && SUCCEEDED(g->Open(&s))) {
+            s->BeginFigure(P(5, 14), D2D1_FIGURE_BEGIN_HOLLOW);
+            s->AddArc({P(19, 14), {7 * u, 7 * u}, 0, D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_LARGE});
+            s->EndFigure(D2D1_FIGURE_END_OPEN); s->Close();
+            dc_->DrawGeometry(g.Get(), brush(c), 2.f * u, round_.Get());
+        }
+        R(3.5f, 13, 4.5f, 7, 2); R(16, 13, 4.5f, 7, 2);
+        break;
+    }
+    case Icon::Device: R(7, 4, 10, 16, 4); break;
     case Icon::Note:
         circle(P(8.5f, 17).x, P(8.5f, 17).y, 2.7f * u, c); circle(P(17, 15).x, P(17, 15).y, 2.7f * u, c);
         dc_->DrawLine(P(10.5f, 17), P(10.5f, 7), brush(c), 1.6f * u, round_.Get());

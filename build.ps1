@@ -9,7 +9,7 @@ if (Test-Path $exe) { & $exe --quit; Start-Sleep -Milliseconds 700 }
 $obj = Join-Path $root 'build'
 New-Item -ItemType Directory -Force $obj | Out-Null
 $src = (Get-ChildItem "$root\src" -Recurse -Filter *.cpp | ForEach-Object { '"' + $_.FullName + '"' }) -join ' '
-$libs = 'user32 gdi32 shell32 ole32 oleaut32 advapi32 shlwapi uuid runtimeobject windowscodecs d2d1 d3d11 dxgi dcomp dwrite dwmapi shcore wtsapi32 winhttp delayimp'.Split(' ') | ForEach-Object { "$_.lib" }
+$libs = 'user32 gdi32 shell32 ole32 oleaut32 advapi32 shlwapi uuid runtimeobject windowscodecs d2d1 d3d11 dxgi dcomp dwrite dwmapi shcore wtsapi32 winhttp setupapi delayimp'.Split(' ') | ForEach-Object { "$_.lib" }
 $bat = @"
 @echo off
 chcp 65001 >nul

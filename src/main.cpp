@@ -97,7 +97,7 @@ public:
         }
         return h;
     }
-    bool onChip(Block* b) override { return cfg_.chipAll || chip_ == b; }
+    bool onChip(Block* b) override { return cfg_.chipAll || chip_ == b || b->pinnedChip(); }
     void animate() override { moving_ = true; }
     void invalidate(Rect r) override {
         if (!part_) { dirty_ = r; part_ = true; return; }
@@ -766,6 +766,7 @@ private:
         if (extra.act) m.rows.push_back(extra);
         flip(m, L"Раскрывать при наведении", cfg_.hover, Redo::Nothing);
         flip(m, L"Всегда видны время и пара", cfg_.chipAll, Redo::Blocks);
+        flip(m, L"Заряд наушников", cfg_.devices, Redo::Blocks);
         flip(m, L"Живой эквалайзер", cfg_.bars, Redo::Nothing);
         flip(m, L"Только Яндекс Музыка", cfg_.onlyYandex, Redo::Blocks);
         flip(m, L"Помнить скопированное", cfg_.clips, Redo::Blocks);

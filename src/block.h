@@ -71,6 +71,7 @@ struct Block {
     virtual float panelHeight() { return 0; }          // высота в раскрытом виде, 0 - не показывать
     virtual void layout(Rect) {}                       // расставить zones
     virtual void drawPanel(Rect, float /*alpha*/) {}
+    virtual bool pinnedChip() { return false; }        // виден в свёрнутом виде при любом режиме
     virtual int chipRank() { return 0; }               // в режиме «что-то одно» свёрнутый вид показывает блок, у кого число больше; 0 - нечего
     virtual float chipWidth(Side) { return 0; }        // ширина в свёрнутом виде, 0 - не показывать
     virtual void drawChip(Side, Rect, float /*alpha*/) {}
