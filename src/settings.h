@@ -8,6 +8,7 @@ struct Settings {
     bool hideFullscreen = true;
     bool onlyYandex = false;  // показывать только приложение Яндекс Музыка
     bool gpu = false;         // рисовать видеокартой вместо процессора (больше памяти)
+    bool popups = true;       // всплывашки: громкость, наушники, батарея
     bool devices = true;      // заряд наушников и других устройств Bluetooth
     bool chipAll = true;      // свёрнутый вид: время, пара и трек вместе; иначе что-то одно
     int scale = 100;          // размер в процентах

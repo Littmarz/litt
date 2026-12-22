@@ -53,12 +53,24 @@ private:
         SYSTEM_POWER_STATUS p;
         if (!GetSystemPowerStatus(&p)) return;
         const bool ac = p.ACLineStatus == 1, before = showBattery(), plugged = ac && !ac_, had = has_;
+        const int was = pct_;
         has_ = p.BatteryFlag != 128 && p.BatteryFlag != 255 && p.BatteryLifePercent <= 100;
         ac_ = ac;
         pct_ = p.BatteryLifePercent;
         if (before != showBattery()) host.relayout();
         else if (notify) host.animate();
-        if (notify && had && has_ && plugged) {
+        const int low = !ac && has_ && notify && host.cfg().popups ? (pct_ <= 10 && was > 10 ? 10 : pct_ <= 20 && was > 20 ? 20 : 0) : 0;
+        if (low) {          // садится: один раз на 20% и один раз на 10%
+            const int pct = pct_;
+            host.toast(176, 3000, [this, pct](Rect r, float a) {
+                auto& g = host.gfx();
+                g.icon(Icon::Bolt, r.left + 18, (r.top + r.bottom) / 2, 15, fade(theme::warn, a));
+                r.left += 32; r.right -= 14;
+                g.text(L"Садится", r, 12.5f, fade(theme::text, a), Align::Left, theme::ui, 600);
+                g.text(std::to_wstring(pct) + L"%", r, 12, fade(theme::warn, a), Align::Right, theme::mono);
+            });
+        }
+        if (notify && had && has_ && plugged && host.cfg().popups) {
             const int pct = pct_;
             host.toast(176, 2200, [this, pct](Rect r, float a) {
                 auto& g = host.gfx();

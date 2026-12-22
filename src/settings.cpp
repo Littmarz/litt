@@ -131,6 +131,7 @@ void Settings::load() {
     clips = num(L"clips", 1) != 0;
     chipAll = num(L"chipAll", 1) != 0;
     devices = num(L"devices", 1) != 0;
+    popups = num(L"popups", 1) != 0;
     overVideo = num(L"overVideo", 1) != 0;
     blocks = split(order, L',');
     tabs = split(str(L"island", L"tabs", L"player,study,pocket"), L',');
@@ -149,6 +150,7 @@ void Settings::save() {
     put(L"clips", clips ? L"1" : L"0");
     put(L"chipAll", chipAll ? L"1" : L"0");
     put(L"devices", devices ? L"1" : L"0");
+    put(L"popups", popups ? L"1" : L"0");
     put(L"overVideo", overVideo ? L"1" : L"0");
     put(L"onlyYandex", onlyYandex ? L"1" : L"0");
     put(L"scale", std::to_wstring(scale));

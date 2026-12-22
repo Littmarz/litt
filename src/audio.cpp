@@ -28,15 +28,16 @@ void Audio::start(std::function<void()> changed) {
     reopen();
 }
 
-void Audio::reopen() {
-    if (!en_ || !sink_->deviceChanged.exchange(false)) return;
+bool Audio::reopen() {
+    if (!en_ || !sink_->deviceChanged.exchange(false)) return false;
     if (vol_) vol_->UnregisterControlChangeNotify(sink_.Get());
     vol_.Reset(); meter_.Reset();
     ComPtr<IMMDevice> d;
-    if (FAILED(en_->GetDefaultAudioEndpoint(eRender, eMultimedia, &d))) return;
+    if (FAILED(en_->GetDefaultAudioEndpoint(eRender, eMultimedia, &d))) return true;
     d->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr, (void**)vol_.GetAddressOf());
     d->Activate(__uuidof(IAudioMeterInformation), CLSCTX_ALL, nullptr, (void**)meter_.GetAddressOf());
     if (vol_) vol_->RegisterControlChangeNotify(sink_.Get());
+    return true;
 }
 
 void Audio::stop() {

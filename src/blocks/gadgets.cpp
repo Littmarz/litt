@@ -102,7 +102,8 @@ std::vector<Gadget> scan() {
         }
         SetupDiDestroyDeviceInfoList(h);
     }
-    std::erase_if(all, [](auto& g) { return !g.on || g.pct < 0 || g.name.empty(); });
+    // Подключённые наушники остаются и без заряда: о них бывает всплывашка, а в строке их не видно.
+    std::erase_if(all, [](auto& g) { return !g.on || g.name.empty() || (g.pct < 0 && !g.audio); });
     if (int m = vxeBattery(); m >= 0) all.push_back({L"vxe", L"Мышь", m, true, false});
     return all;
 }
@@ -113,7 +114,7 @@ public:
     explicit GadgetsBlock(Host& h) : Block(h) { me = this; }
     ~GadgetsBlock() override { stop(); if (me == this) me = nullptr; }
     const wchar_t* page() override { return L""; }
-    bool pinnedChip() override { return !list_.empty(); }
+    bool pinnedChip() override { return std::any_of(list_.begin(), list_.end(), [](auto& d) { return d.pct >= 0; }); }
 
     // Читаем при запуске и пробуждении, раз в 3 минуты и когда что-то подключили или отключили. Во сне - никогда.
     void start() override {
@@ -125,11 +126,19 @@ public:
         }();
         // Обычное скрытое окно, а не HWND_MESSAGE: сообщения о подключении устройств рассылаются только им.
         wnd_ = CreateWindowExW(WS_EX_TOOLWINDOW, MAKEINTATOM(cls), L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
-        if (wnd_) SetWindowLongPtrW(wnd_, GWLP_USERDATA, (LONG_PTR)this);
+        if (wnd_) {
+            SetWindowLongPtrW(wnd_, GWLP_USERDATA, (LONG_PTR)this);
+            // Наушники при подключении не добавляют устройств, зато появляются их звуковые выходы: ловим все интерфейсы.
+            DEV_BROADCAST_DEVICEINTERFACE_W f{sizeof f, DBT_DEVTYP_DEVICEINTERFACE};
+            note_ = RegisterDeviceNotificationW(wnd_, &f, DEVICE_NOTIFY_WINDOW_HANDLE | DEVICE_NOTIFY_ALL_INTERFACE_CLASSES);
+        }
+        known_ = false;     // после запуска и сна - без всплывашек, просто запоминаем, что подключено
         read();
     }
     void stop() override {
         if (!wnd_) return;
+        if (note_) UnregisterDeviceNotification(note_);
+        note_ = nullptr;
         DestroyWindow(wnd_);
         list_.clear();
         wnd_ = nullptr;
@@ -143,6 +152,7 @@ public:
         float x = r.right;
         const float cy = (r.top + r.bottom) / 2;
         for (auto it = list_.rbegin(); it != list_.rend(); ++it) {
+            if (it->pct < 0) continue;
             const auto t = std::to_wstring(it->pct) + L"%";
             const bool low = it->pct <= kLow;
             const float tw = g.textWidth(t, 11, theme::mono);
@@ -156,7 +166,7 @@ public:
     float chipWidth(Side s) override {
         if (s != Side::Right || list_.empty()) return 0;
         float w = 4;
-        for (auto& d : list_) w += 15 + host.gfx().textWidth(std::to_wstring(d.pct) + L"%", 11, theme::mono) + 6;
+        for (auto& d : list_) if (d.pct >= 0) w += 15 + host.gfx().textWidth(std::to_wstring(d.pct) + L"%", 11, theme::mono) + 6;
         return w;
     }
     void drawChip(Side, Rect r, float a) override {   // приглушённо, а когда садится - цветом
@@ -164,6 +174,7 @@ public:
         float x = r.left + 4;
         const float cy = (r.top + r.bottom) / 2;
         for (auto& d : list_) {
+            if (d.pct < 0) continue;
             const auto t = std::to_wstring(d.pct) + L"%";
             const ColorF c = fade(d.pct <= kLow ? theme::warn : theme::faint, a);
             g.icon(d.audio ? Icon::Headphones : Icon::Device, x + 6, cy, 13, d.pct <= kLow ? c : fade(theme::dim, a * .8f));
@@ -179,17 +190,41 @@ public:
     static inline GadgetsBlock* me = nullptr;
 private:
     HWND wnd_{};
+    HDEVNOTIFY note_{};
     std::vector<Gadget> list_;
+    bool known_ = false;
     bool busy_ = false;
     Gadget mouse_;
     ULONGLONG mouseAt_ = 0;
 
     static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (auto* b = (GadgetsBlock*)GetWindowLongPtrW(h, GWLP_USERDATA)) {
-            if (m == WM_DEVICECHANGE && w == DBT_DEVNODES_CHANGED) { SetTimer(h, 1, 2500, nullptr); return TRUE; }   // подождать, пока устройство договорится с системой
+            if (m == WM_DEVICECHANGE && (w == DBT_DEVNODES_CHANGED || w == DBT_DEVICEARRIVAL || w == DBT_DEVICEREMOVECOMPLETE)) { SetTimer(h, 1, 2500, nullptr); return TRUE; }   // подождать, пока устройство договорится с системой
             if (m == WM_TIMER) { KillTimer(h, 1); b->read(); return 0; }
         }
         return DefWindowProcW(h, m, w, l);
+    }
+    // Наушники подключились или отключились: короткая всплывашка с названием и зарядом. В игре и во сне остров спит и молчит.
+    void tellPhones(const std::vector<Gadget>& now) {
+        if (!host.cfg().popups) return;
+        auto has = [](const std::vector<Gadget>& v, const Gadget& g) { return std::any_of(v.begin(), v.end(), [&](auto& x) { return x.mac == g.mac; }); };
+        for (auto& g : now) if (g.audio && !has(list_, g)) { popup(g, true); return; }
+        for (auto& g : list_) if (g.audio && !has(now, g)) { popup(g, false); return; }
+    }
+    void popup(const Gadget& d, bool on) {
+        auto& g = host.gfx();
+        const std::wstring name = d.name, side = on ? (d.pct >= 0 ? std::to_wstring(d.pct) + L"%" : L"") : L"отключены";
+        const float w = std::clamp(g.textWidth(name, 12.5f, theme::ui, 600) + g.textWidth(side, 11.5f, theme::mono) + 70, 190.f, 330.f);
+        const int pct = d.pct;
+        host.toast(w, 2200, [this, name, side, on, pct](Rect r, float a) {
+            auto& g = host.gfx();
+            const ColorF c = !on ? theme::dim : pct >= 0 && pct <= kLow ? theme::warn : theme::accent;
+            g.icon(Icon::Headphones, r.left + 18, (r.top + r.bottom) / 2, 15, fade(on ? theme::text : theme::dim, a));
+            r.left += 32; r.right -= 14;
+            const float sw = g.textWidth(side, 11.5f, theme::mono);
+            g.text(name, {r.left, r.top, r.right - sw - 8, r.bottom}, 12.5f, fade(on ? theme::text : theme::dim, a), Align::Left, theme::ui, 600);
+            g.text(side, r, 11.5f, fade(c, a), Align::Right, theme::mono);
+        });
     }
     void read() {
         if (busy_ || !host.cfg().devices) return;
@@ -205,6 +240,8 @@ private:
                 if (mouse != v.end()) { me->mouse_ = *mouse; me->mouseAt_ = now; }
                 else if (me->mouseAt_ && now - me->mouseAt_ < 600000) v.push_back(me->mouse_);
                 const bool same = v.size() == me->list_.size() && std::equal(v.begin(), v.end(), me->list_.begin(), [](auto& a, auto& b) { return a.mac == b.mac && a.pct == b.pct && a.name == b.name; });
+                if (me->known_) me->tellPhones(v);
+                me->known_ = true;
                 if (same) return;
                 me->list_ = std::move(v);
                 me->host.relayout();

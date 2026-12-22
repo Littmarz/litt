@@ -10,7 +10,7 @@ public:
     ~Audio();
     void start(std::function<void()> changed);  // changed зовётся из чужого потока
     void stop();
-    void reopen();                              // после смены устройства вывода
+    bool reopen();                              // после смены устройства вывода; true - устройство сменилось
     float volume();
     bool muted();
     void setVolume(float v);
