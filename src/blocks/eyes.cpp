@@ -1,4 +1,5 @@
-// Характер: два глаза в свёрнутом острове. Моргают редко, иногда косятся в сторону, ночью закрыты, под музыку щурятся.
+// Характер: два глаза в свёрнутом острове. Моргают редко, иногда косятся в сторону, под музыку щурятся.
+// Спят, когда к компьютеру 10 минут никто не притрагивался; ночью, если ты за ним, сонные и полуприкрытые.
 // 16 декабря в колпаке. Хмурятся, если до зачёта меньше недели, а лабы по этому предмету не сданы.
 // За предмет с автоматом не хмурятся, без отметок в лабах - тоже. Рисунок свой, из простых фигур.
 #include "../audio.h"
@@ -35,9 +36,9 @@ public:
         auto& g = host.gfx();
         const float cy = (r.top + r.bottom) / 2 + 1, xs[2] = {r.left + 10, r.left + 22};
         const bool night = asleep();
-        // Насколько открыты: моргание - быстро вниз и обратно, прищур под музыку, хмурый взгляд - чуть уже.
+        // Насколько открыты: моргание - быстро вниз и обратно; из прищура под музыку, хмурого и сонного взгляда берём самый узкий.
         float open = night ? 0.f : 1 - std::sin(std::clamp(blink_, 0.f, 1.f) * 3.14159f);
-        if (!night) open *= frown_ ? .62f : music_ ? .45f : 1.f;
+        if (!night) open *= std::min({frown_ ? .62f : 1.f, music_ ? .45f : 1.f, sleepy() ? .5f : 1.f});
         for (int i = 0; i < 2; ++i) {
             const float cx = xs[i], h = std::max(1.6f, 10.5f * open), w = 7.5f;
             const Rect eye{cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2};
@@ -68,7 +69,7 @@ public:
     }
     void onTick() override {
         const ULONGLONG n = GetTickCount64();
-        const bool was = music_;
+        const bool was = music_, slept = asleep(), drowsy = sleepy();
         const float p = audio_.peak();
         music_ = p > .02f && lastPeak_ > .02f;          // два раза подряд - значит, правда играет
         lastPeak_ = p;
@@ -80,7 +81,7 @@ public:
             }
             if (today() != day_) judge();                  // наступил новый день
         }
-        if (blinking_ || music_ != was || look_ != lookTo_) host.animate();
+        if (blinking_ || music_ != was || look_ != lookTo_ || slept != asleep() || drowsy != sleepy()) host.animate();
     }
 
 private:
@@ -94,7 +95,12 @@ private:
     std::uniform_int_distribution<int> dice_{0, 9};
 
     ULONGLONG pause() { return 3500 + (ULONGLONG)(std::uniform_int_distribution<int>(0, 5000)(rng_)); }
-    static bool asleep() { const int m = nowMinutes(); return m < 7 * 60; }   // с полуночи до семи
+    // Спят, когда мышь и клавиатура не трогались 10 минут. Проверяется на том же редком тике.
+    static bool asleep() {
+        LASTINPUTINFO li{sizeof li};
+        return GetLastInputInfo(&li) && GetTickCount() - li.dwTime >= 10 * 60 * 1000;
+    }
+    static bool sleepy() { return nowMinutes() < 7 * 60; }   // с полуночи до семи - сонные
     static bool party() { int y, m, d; civil(today(), y, m, d); return m == 12 && d == 16; }
 
     // Хмуримся, если зачёт меньше чем через неделю, а в лабах этого предмета есть несданные.
