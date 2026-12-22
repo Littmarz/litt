@@ -34,7 +34,7 @@ public:
     void releaseGfx() override { cur_.drop(); old_.drop(); }
 
     // ---- раскрытый вид ----
-    float panelHeight() override { return m_.has ? 122.f + (words() ? kWords : 0.f) : 50.f; }   // высота не прыгает от строки к строке
+    float panelHeight() override { return m_.has ? 122.f + (words() ? 24.f : 0.f) : 50.f; }
     void layout(Rect r) override {
         const bool has = m_.has;
         zones[kCover].r = has ? rectWH(r.left, r.top + 4, 80, 80) : Rect{};
@@ -80,7 +80,7 @@ public:
             const float ecy = (eqRect_.top + eqRect_.bottom) / 2;
             for (int i = 0; i < 5; ++i) {
                 const float lv = !m_.playing ? 0.f : host.quiet() ? .3f : bar_[i % 4] * (i == 4 ? .7f : 1.f), h = 3 + 15 * lv, x = eqRect_.left + i * 5.f;
-                g.fill({x, ecy - h / 2, x + 3, ecy + h / 2}, 1.5f, fade(m_.playing ? tone() : theme::faint, a * .9f));
+                g.fill({x, ecy - h / 2, x + 3, ecy + h / 2}, 1.5f, fade(m_.playing ? theme::accent : theme::faint, a * .9f));
             }
         }
         g.text(source(), {eqRect_.right + 8, nx.top, r.right, nx.bottom}, 10, fade(theme::faint, a), Align::Right, theme::mono);
@@ -92,12 +92,18 @@ public:
         g.fill(bar, h / 2, fade(ColorF(1, 1, 1, .13f), a));
         if (m_.end > 0) {
             bar.right = lerp(bar.left, bar.right, clamp01((float)(pos / m_.end)));
-            if (width(bar) > 1) g.fill(bar, std::min(h, width(bar)) / 2, fade(tone(), a));
+            if (width(bar) > 1) g.fill(bar, std::min(h, width(bar)) / 2, fade(theme::accent, a));
             g.circle(bar.right, cy, 5.5f * hot, fade(theme::text, a * hot));
         }
         g.text(timeText(pos), {r.left, z.top, z.left - 6, z.bottom}, 10.5f, fade(theme::dim, a), Align::Left, theme::mono);
         if (m_.end > 0) g.text(timeText(m_.end), {z.right + 2, z.top, r.right, z.bottom}, 10.5f, fade(theme::dim, a), Align::Right, theme::mono);
-        if (words()) drawWords({r.left, z.bottom + 6, r.right, z.bottom + 6 + kWords - 6}, pos, a);
+        if (words()) {                // строка песни, которая звучит сейчас
+            lyricRect_ = {r.left, z.bottom + 2, r.right, z.bottom + 24};
+            const int i = words_->at(pos);
+            const std::wstring now = i >= 0 ? words_->lines[i].second : L"", soon = i + 1 < (int)words_->lines.size() ? words_->lines[i + 1].second : L"";
+            if (!now.empty()) g.text(now, lyricRect_, 12.5f, fade(theme::text, a * .95f), Align::Center, theme::ui, 500);
+            else g.text(i < 0 && !soon.empty() ? L"♪  " + soon : L"♪", lyricRect_, 11.5f, fade(theme::faint, a), Align::Center);
+        }
     }
 
     // ---- свёрнутый вид ----
@@ -118,7 +124,7 @@ public:
         barsRect_ = {r.right - 22, r.top + 5, r.right + 1, r.bottom - 5};
         for (int i = 0; i < 4; ++i) {
             const float still[4] = {.35f, .75f, .5f, .25f}, h = 3 + 12 * (!m_.playing ? 0.f : host.quiet() ? still[i] : bar_[i]), x = r.right - 20 + i * 5.f;
-            g.fill({x, cy - h / 2, x + 3, cy + h / 2}, 1.5f, fade(m_.playing ? tone() : theme::dim, a));
+            g.fill({x, cy - h / 2, x + 3, cy + h / 2}, 1.5f, fade(m_.playing ? theme::accent : theme::dim, a));
         }
     }
 
@@ -188,9 +194,6 @@ private:
     float trans_ = 1, morph_ = 0, seek_ = -1, bar_[4]{}, top_ = 0;
     Rect barsRect_{}, eqRect_{}, lyricRect_{};
     std::shared_ptr<Lyrics> words_;
-    int shown_ = -2, from_ = -2;          // какая строка на экране и с какой идёт смена
-    ULONGLONG swapAt_ = 0;
-    std::wstring shownFor_;
     Swap titleSwap_;
     std::wstring wordsFor_;     // для какого трека искали
     std::shared_ptr<int> alive_ = std::make_shared<int>(0);   // ответ сети может прийти, когда блока уже нет
@@ -259,59 +262,6 @@ private:
             });
         });
     }
-    // Цвет обложки вместо своего зелёного; плавно переходит при смене трека.
-    ColorF tone() const {
-        const ColorF a = cur_.art && cur_.art->tint.a > 0 ? cur_.art->tint : theme::accent, b = old_.art && old_.art->tint.a > 0 ? old_.art->tint : theme::accent;
-        const float t = smooth(trans_) * (cur_.art ? smooth(cur_.fade) : 1.f);
-        const ColorF from = trans_ < 1 ? b : theme::accent;
-        return {lerp(from.r, a.r, t), lerp(from.g, a.g, t), lerp(from.b, a.b, t), 1};
-    }
-    // Текст песни: строка, которая звучит, крупно и до двух строк с переносом; под ней мельче следующая.
-    // Новая строка выезжает снизу и проявляется, старая уходит вверх и гаснет, 300 мс. Перемотка и новый трек - сразу, без анимации.
-    static constexpr float kWords = 76, kBig = 15.5f, kSmall = 12;
-    std::wstring wordAt(int i) const {
-        if (i < 0 || i >= (int)words_->lines.size()) return L"";
-        return words_->lines[i].second;
-    }
-    void drawWords(Rect r, double pos, float a) {
-        auto& g = host.gfx();
-        lyricRect_ = {r.left - 4, r.top - 20, r.right + 4, r.bottom + 4};
-        const int i = words_->at(pos);
-        const ULONGLONG now = GetTickCount64();
-        if (shownFor_ != wordsFor_) { shownFor_ = wordsFor_; shown_ = i; swapAt_ = 0; }
-        else if (i != shown_) {
-            if (i == shown_ + 1 && seek_ < 0) { from_ = shown_; swapAt_ = now; }   // песня идёт дальше - красиво
-            else swapAt_ = 0;                                                       // перемотали - сразу нужная строка
-            shown_ = i;
-        }
-        const float t = swapAt_ ? smooth(std::min(1.f, (now - swapAt_) / 300.f)) : 1.f;
-        if (t < 1) host.animate();
-        const float boxH = kBig * 1.45f * 2, w = width(r);
-        auto big = [&](int k, float dy, float al) {
-            if (al <= .003f) return;
-            std::wstring s = wordAt(k);
-            const bool pause = s.empty();
-            if (pause) s = L"♪";
-            const float h = std::min(boxH, g.paragraphHeight(s, kBig, w, 600, true)), y = r.top + (boxH - h) / 2 + dy;
-            g.pushClip({r.left - 4, r.top - 2, r.right + 4, r.top + boxH + 2}, 0);
-            g.paragraph(s, {r.left, y, r.right, y + h}, kBig, fade(pause ? theme::faint : theme::text, a * al), 0, 600, true);
-            g.popClip();
-        };
-        auto after = [&](int k, float dy, float al) {
-            const std::wstring s = wordAt(k);
-            if (s.empty() || al <= .003f) return;
-            g.text(s, {r.left, r.top + boxH + 2 + dy, r.right, r.top + boxH + 22 + dy}, kSmall, fade(theme::faint, a * al), Align::Center);
-        };
-        if (t < 1) {
-            big(from_, -22 * t, (1 - t) * (1 - t));         // старая уходит вверх и гаснет быстрее, чем приходит новая
-            after(from_ + 1, -6 * t, 1 - t);                 // бывшая «следующая» тает на своём месте, пока растёт в главную
-            big(shown_, 22 * (1 - t), t * t);
-            after(shown_ + 1, 10 * (1 - t), t);
-        } else {
-            big(shown_, 0, 1);
-            after(shown_ + 1, 0, 1);
-        }
-    }
     void trackToast() {
         auto& g = host.gfx();
         const std::wstring t = cur_.title, ar = cur_.artist;
@@ -350,7 +300,7 @@ private:
         auto& g = host.gfx();
         auto& z = zones[kToggle];
         const float cx = (z.r.left + z.r.right) / 2, cy = (z.r.top + z.r.bottom) / 2, r = 17 * (1 + .05f * z.hover - .1f * z.press);
-        g.circle(cx, cy, r, fade(tone(), a * (.92f + .08f * z.hover)));
+        g.circle(cx, cy, r, fade(theme::accent, a * (.92f + .08f * z.hover)));
         const ColorF ink(0x07110b);
         const float m = m_.has ? morph_ : 0;
         g.icon(Icon::Play, cx + .5f, cy, 19 * (1 - .4f * m), fade(ink, a * (1 - m)));

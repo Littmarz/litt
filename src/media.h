@@ -7,7 +7,6 @@ struct Art {
     std::vector<BYTE> px;    // kSize x kSize, BGRA premultiplied
     std::vector<BYTE> glow;  // kGlow x kGlow, размытая копия
     UINT64 hash = 0;
-    ColorF tint{0, 0, 0, 0};  // яркий цвет обложки для кнопки и полосок; a = 0 - обложка серая, остаётся свой зелёный
 };
 
 struct MediaState {
