@@ -34,7 +34,7 @@ public:
     void releaseGfx() override { cur_.drop(); old_.drop(); }
 
     // ---- раскрытый вид ----
-    float panelHeight() override { return m_.has ? 122.f + (words() ? 24.f : 0.f) : 50.f; }
+    float panelHeight() override { return m_.has ? 122.f + (words() ? kWords : 0.f) : 50.f; }   // высота не прыгает от строки к строке
     void layout(Rect r) override {
         const bool has = m_.has;
         zones[kCover].r = has ? rectWH(r.left, r.top + 4, 80, 80) : Rect{};
@@ -97,13 +97,7 @@ public:
         }
         g.text(timeText(pos), {r.left, z.top, z.left - 6, z.bottom}, 10.5f, fade(theme::dim, a), Align::Left, theme::mono);
         if (m_.end > 0) g.text(timeText(m_.end), {z.right + 2, z.top, r.right, z.bottom}, 10.5f, fade(theme::dim, a), Align::Right, theme::mono);
-        if (words()) {                // строка песни, которая звучит сейчас
-            lyricRect_ = {r.left, z.bottom + 2, r.right, z.bottom + 24};
-            const int i = words_->at(pos);
-            const std::wstring now = i >= 0 ? words_->lines[i].second : L"", soon = i + 1 < (int)words_->lines.size() ? words_->lines[i + 1].second : L"";
-            if (!now.empty()) g.text(now, lyricRect_, 12.5f, fade(theme::text, a * .95f), Align::Center, theme::ui, 500);
-            else g.text(i < 0 && !soon.empty() ? L"♪  " + soon : L"♪", lyricRect_, 11.5f, fade(theme::faint, a), Align::Center);
-        }
+        if (words()) drawWords({r.left, z.bottom + 6, r.right, z.bottom + 6 + kWords - 6}, pos, a);
     }
 
     // ---- свёрнутый вид ----
@@ -194,6 +188,9 @@ private:
     float trans_ = 1, morph_ = 0, seek_ = -1, bar_[4]{}, top_ = 0;
     Rect barsRect_{}, eqRect_{}, lyricRect_{};
     std::shared_ptr<Lyrics> words_;
+    int shown_ = -2, from_ = -2;          // какая строка на экране и с какой идёт смена
+    ULONGLONG swapAt_ = 0;
+    std::wstring shownFor_;
     Swap titleSwap_;
     std::wstring wordsFor_;     // для какого трека искали
     std::shared_ptr<int> alive_ = std::make_shared<int>(0);   // ответ сети может прийти, когда блока уже нет
@@ -268,6 +265,52 @@ private:
         const float t = smooth(trans_) * (cur_.art ? smooth(cur_.fade) : 1.f);
         const ColorF from = trans_ < 1 ? b : theme::accent;
         return {lerp(from.r, a.r, t), lerp(from.g, a.g, t), lerp(from.b, a.b, t), 1};
+    }
+    // Текст песни: строка, которая звучит, крупно и до двух строк с переносом; под ней мельче следующая.
+    // Новая строка выезжает снизу и проявляется, старая уходит вверх и гаснет, 300 мс. Перемотка и новый трек - сразу, без анимации.
+    static constexpr float kWords = 76, kBig = 15.5f, kSmall = 12;
+    std::wstring wordAt(int i) const {
+        if (i < 0 || i >= (int)words_->lines.size()) return L"";
+        return words_->lines[i].second;
+    }
+    void drawWords(Rect r, double pos, float a) {
+        auto& g = host.gfx();
+        lyricRect_ = {r.left - 4, r.top - 20, r.right + 4, r.bottom + 4};
+        const int i = words_->at(pos);
+        const ULONGLONG now = GetTickCount64();
+        if (shownFor_ != wordsFor_) { shownFor_ = wordsFor_; shown_ = i; swapAt_ = 0; }
+        else if (i != shown_) {
+            if (i == shown_ + 1 && seek_ < 0) { from_ = shown_; swapAt_ = now; }   // песня идёт дальше - красиво
+            else swapAt_ = 0;                                                       // перемотали - сразу нужная строка
+            shown_ = i;
+        }
+        const float t = swapAt_ ? smooth(std::min(1.f, (now - swapAt_) / 300.f)) : 1.f;
+        if (t < 1) host.animate();
+        const float boxH = kBig * 1.45f * 2, w = width(r);
+        auto big = [&](int k, float dy, float al) {
+            if (al <= .003f) return;
+            std::wstring s = wordAt(k);
+            const bool pause = s.empty();
+            if (pause) s = L"♪";
+            const float h = std::min(boxH, g.paragraphHeight(s, kBig, w, 600, true)), y = r.top + (boxH - h) / 2 + dy;
+            g.pushClip({r.left - 4, r.top - 2, r.right + 4, r.top + boxH + 2}, 0);
+            g.paragraph(s, {r.left, y, r.right, y + h}, kBig, fade(pause ? theme::faint : theme::text, a * al), 0, 600, true);
+            g.popClip();
+        };
+        auto after = [&](int k, float dy, float al) {
+            const std::wstring s = wordAt(k);
+            if (s.empty() || al <= .003f) return;
+            g.text(s, {r.left, r.top + boxH + 2 + dy, r.right, r.top + boxH + 22 + dy}, kSmall, fade(theme::faint, a * al), Align::Center);
+        };
+        if (t < 1) {
+            big(from_, -22 * t, (1 - t) * (1 - t));         // старая уходит вверх и гаснет быстрее, чем приходит новая
+            after(from_ + 1, -6 * t, 1 - t);                 // бывшая «следующая» тает на своём месте, пока растёт в главную
+            big(shown_, 22 * (1 - t), t * t);
+            after(shown_ + 1, 10 * (1 - t), t);
+        } else {
+            big(shown_, 0, 1);
+            after(shown_ + 1, 0, 1);
+        }
     }
     void trackToast() {
         auto& g = host.gfx();

@@ -133,9 +133,9 @@ void Gfx::text(const std::wstring& s, Rect r, float size, ColorF c, Align a, con
     }
 }
 
-IDWriteTextLayout* Gfx::wrapped(const std::wstring& s, float size, float w) {
+IDWriteTextLayout* Gfx::wrapped(const std::wstring& s, float size, float w, int weight, bool center) {
     wchar_t k[64];
-    swprintf_s(k, L"|wrap|%.1f|%.0f", size, w);
+    swprintf_s(k, L"|wrap|%.1f|%.0f|%d|%d", size, w, weight, (int)center);
     const std::wstring key = s + k;
     for (size_t i = 0; i < cache_.size(); ++i)
         if (cache_[i].key == key) {
@@ -143,9 +143,10 @@ IDWriteTextLayout* Gfx::wrapped(const std::wstring& s, float size, float w) {
             return cache_[0].layout.Get();
         }
     ComPtr<IDWriteTextFormat> f;
-    if (!dw_ || FAILED(dw_->CreateTextFormat(theme::ui, nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+    if (!dw_ || FAILED(dw_->CreateTextFormat(theme::ui, nullptr, (DWRITE_FONT_WEIGHT)weight, DWRITE_FONT_STYLE_NORMAL,
                                              DWRITE_FONT_STRETCH_NORMAL, size, L"ru-ru", &f))) return nullptr;
-    f->SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK);    // длинное слово без пробелов тоже переносится
+    f->SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK);
+    if (center) f->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);    // длинное слово без пробелов тоже переносится
     f->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, size * 1.45f, size * 1.12f);
     ComPtr<IDWriteTextLayout> l;
     if (FAILED(dw_->CreateTextLayout(s.c_str(), (UINT32)s.size(), f.Get(), std::max(w, 1.f), 100000, &l))) return nullptr;
@@ -153,8 +154,8 @@ IDWriteTextLayout* Gfx::wrapped(const std::wstring& s, float size, float w) {
     cache_.insert(cache_.begin(), {key, l});
     return l.Get();
 }
-float Gfx::paragraph(const std::wstring& s, Rect r, float size, ColorF c, float scroll) {
-    auto* l = wrapped(s, size, width(r));
+float Gfx::paragraph(const std::wstring& s, Rect r, float size, ColorF c, float scroll, int weight, bool center) {
+    auto* l = wrapped(s, size, width(r), weight, center);
     if (!l) return 0;
     DWRITE_TEXT_METRICS m{};
     l->GetMetrics(&m);
@@ -165,9 +166,9 @@ float Gfx::paragraph(const std::wstring& s, Rect r, float size, ColorF c, float 
     }
     return std::ceil(m.height);
 }
-float Gfx::paragraphHeight(const std::wstring& s, float size, float w) {
+float Gfx::paragraphHeight(const std::wstring& s, float size, float w, int weight, bool center) {
     DWRITE_TEXT_METRICS m{};
-    if (auto* l = wrapped(s, size, w)) l->GetMetrics(&m);
+    if (auto* l = wrapped(s, size, w, weight, center)) l->GetMetrics(&m);
     return std::ceil(std::max(m.height, size * 1.45f));
 }
 Rect Gfx::caret(const std::wstring& s, float size, float w, size_t pos) {

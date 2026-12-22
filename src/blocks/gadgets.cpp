@@ -5,6 +5,7 @@
 #include <setupapi.h>
 #include <dbt.h>
 #include <hidsdi.h>
+#include <set>
 
 namespace {
 // Свойства устройств, как их видит диспетчер устройств
@@ -114,7 +115,8 @@ public:
     explicit GadgetsBlock(Host& h) : Block(h) { me = this; }
     ~GadgetsBlock() override { stop(); if (me == this) me = nullptr; }
     const wchar_t* page() override { return L""; }
-    bool pinnedChip() override { return std::any_of(list_.begin(), list_.end(), [](auto& d) { return d.pct >= 0; }); }
+    // В свёрнутом виде - только то, что садится: от 30% и ниже, уходит после 35%, чтобы не мигать на границе.
+    bool pinnedChip() override { return std::any_of(list_.begin(), list_.end(), [this](auto& d) { return chipped(d); }); }
 
     // Читаем при запуске и пробуждении, раз в 3 минуты и когда что-то подключили или отключили. Во сне - никогда.
     void start() override {
@@ -141,6 +143,7 @@ public:
         note_ = nullptr;
         DestroyWindow(wnd_);
         list_.clear();
+        low_.clear();
         wnd_ = nullptr;
     }
     UINT tick(bool) override { return host.cfg().devices ? 180000 : 0; }
@@ -166,7 +169,7 @@ public:
     float chipWidth(Side s) override {
         if (s != Side::Right || list_.empty()) return 0;
         float w = 4;
-        for (auto& d : list_) if (d.pct >= 0) w += 15 + host.gfx().textWidth(std::to_wstring(d.pct) + L"%", 11, theme::mono) + 6;
+        for (auto& d : list_) if (chipped(d)) w += 15 + host.gfx().textWidth(std::to_wstring(d.pct) + L"%", 11, theme::mono) + 6;
         return w;
     }
     void drawChip(Side, Rect r, float a) override {   // приглушённо, а когда садится - цветом
@@ -174,7 +177,7 @@ public:
         float x = r.left + 4;
         const float cy = (r.top + r.bottom) / 2;
         for (auto& d : list_) {
-            if (d.pct < 0) continue;
+            if (!chipped(d)) continue;
             const auto t = std::to_wstring(d.pct) + L"%";
             const ColorF c = fade(d.pct <= kLow ? theme::warn : theme::faint, a);
             g.icon(d.audio ? Icon::Headphones : Icon::Device, x + 6, cy, 13, d.pct <= kLow ? c : fade(theme::dim, a * .8f));
@@ -187,7 +190,13 @@ public:
     }
 
 private:
-    static constexpr int kLow = 20;
+    static constexpr int kLow = 20, kShow = 30, kHide = 35;
+    std::set<std::wstring> low_;
+    bool chipped(const Gadget& d) const { return d.pct >= 0 && low_.count(d.mac); }
+    void sortLow() {
+        for (auto& d : list_) { if (d.pct >= 0 && d.pct <= kShow) low_.insert(d.mac); else if (d.pct > kHide || d.pct < 0) low_.erase(d.mac); }
+        std::erase_if(low_, [this](auto& m) { return std::none_of(list_.begin(), list_.end(), [&](auto& d) { return d.mac == m; }); });
+    }
 public:
     static inline GadgetsBlock* me = nullptr;
 private:
@@ -247,6 +256,7 @@ private:
                 me->known_ = true;
                 if (same) return;
                 me->list_ = std::move(v);
+                me->sortLow();
                 me->host.relayout();
             });
         }, &host, nullptr)) busy_ = false;
