@@ -11,6 +11,7 @@ struct Settings {
     // так что видео в браузере не вытесняет музыку; any - кто сейчас играет.
     std::wstring players = L"music";
     bool gpu = false;         // рисовать видеокартой вместо процессора (больше памяти)
+    bool lyrics = false;      // текст песни из LRCLIB: туда уходят название и исполнитель
     bool eyes = true;         // два глаза в свёрнутом острове
     bool popups = true;       // всплывашки: громкость, наушники, батарея
     bool devices = true;      // заряд наушников и других устройств Bluetooth

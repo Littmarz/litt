@@ -22,6 +22,31 @@ template <class Op> static auto await(Op const& op) {
     return op.GetResults();
 }
 
+// Самый заметный цвет обложки: пиксели раскладываем по 12 оттенкам с весом «насыщенность × яркость»,
+// берём самую тяжёлую корзину, усредняем и вытягиваем до светлого и сочного, чтобы читалось на тёмном острове.
+static ColorF tintOf(const std::vector<BYTE>& px) {
+    double w[12]{}, r[12]{}, g[12]{}, b[12]{}, total = 0;
+    for (size_t i = 0; i + 3 < px.size(); i += 16) {          // каждый четвёртый пиксель, хватает
+        const float B = px[i] / 255.f, G = px[i + 1] / 255.f, R = px[i + 2] / 255.f;
+        const float mx = std::max({R, G, B}), mn = std::min({R, G, B}), d = mx - mn;
+        total += 1;
+        if (mx < .18f || d < .12f) continue;                  // тёмное и серое не в счёт
+        float h = mx == R ? std::fmod((G - B) / d, 6.f) : mx == G ? (B - R) / d + 2 : (R - G) / d + 4;
+        if (h < 0) h += 6;
+        const int k = std::min(11, (int)(h * 2));
+        const double wt = (d / mx) * mx;
+        w[k] += wt; r[k] += R * wt; g[k] += G * wt; b[k] += B * wt;
+    }
+    const int k = (int)(std::max_element(w, w + 12) - w);
+    if (total == 0 || w[k] / total < .02) return {0, 0, 0, 0};   // почти чёрно-белая обложка
+    float R = (float)(r[k] / w[k]), G = (float)(g[k] / w[k]), B = (float)(b[k] / w[k]);
+    float mx = std::max({R, G, B}), mn = std::min({R, G, B});
+    // насыщенность 0.5..0.85, яркость 0.95
+    const float s = std::clamp((mx - mn) / mx, .5f, .85f), v = .95f;
+    auto ch = [&](float c) { const float t = mx > mn ? (c - mn) / (mx - mn) : 1; return v * (1 - s * (1 - t)); };
+    return {ch(R), ch(G), ch(B), 1};
+}
+
 static std::shared_ptr<Art> decode(wss::IRandomAccessStreamReference const& ref, UINT64 known) {
     auto st = await(ref.OpenReadAsync());
     const uint32_t n = (uint32_t)st.Size();
@@ -72,6 +97,7 @@ static std::shared_ptr<Art> decode(wss::IRandomAccessStreamReference const& ref,
             a->glow[(y * k + x) * 4 + c] = (BYTE)(sum / 9);
         }
     }
+    a->tint = tintOf(a->px);
     // Прозрачность по яркости: тёмные места обложки не затемняют фон, а просто не светят.
     for (size_t i = 0; i < a->glow.size(); i += 4) a->glow[i + 3] = std::max({a->glow[i], a->glow[i + 1], a->glow[i + 2]});
     return a;

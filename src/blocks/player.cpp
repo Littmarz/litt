@@ -1,6 +1,7 @@
 // Плеер: Яндекс Музыка и всё остальное, что видно в системных медиасессиях.
 #include "../audio.h"
 #include "../block.h"
+#include "../lyrics.h"
 #include "../media.h"
 
 class PlayerBlock : public Block {
@@ -33,7 +34,7 @@ public:
     void releaseGfx() override { cur_.drop(); old_.drop(); }
 
     // ---- раскрытый вид ----
-    float panelHeight() override { return m_.has ? 122.f : 50.f; }
+    float panelHeight() override { return m_.has ? 122.f + (words() ? 24.f : 0.f) : 50.f; }
     void layout(Rect r) override {
         const bool has = m_.has;
         zones[kCover].r = has ? rectWH(r.left, r.top + 4, 80, 80) : Rect{};
@@ -73,7 +74,16 @@ public:
         }
         playButton(a, m_.playing);
 
-        g.text(source(), {zones[kNext].r.right + 8, zones[kNext].r.top, r.right, zones[kNext].r.bottom}, 10, fade(theme::faint, a), Align::Right, theme::mono);
+        const Rect nx = zones[kNext].r;
+        eqRect_ = {nx.right + 10, nx.top + 6, nx.right + 10 + 5 * 5.f, nx.bottom - 6};
+        if (host.cfg().bars) {        // живые полоски и в раскрытом виде
+            const float ecy = (eqRect_.top + eqRect_.bottom) / 2;
+            for (int i = 0; i < 5; ++i) {
+                const float lv = !m_.playing ? 0.f : host.quiet() ? .3f : bar_[i % 4] * (i == 4 ? .7f : 1.f), h = 3 + 15 * lv, x = eqRect_.left + i * 5.f;
+                g.fill({x, ecy - h / 2, x + 3, ecy + h / 2}, 1.5f, fade(m_.playing ? tone() : theme::faint, a * .9f));
+            }
+        }
+        g.text(source(), {eqRect_.right + 8, nx.top, r.right, nx.bottom}, 10, fade(theme::faint, a), Align::Right, theme::mono);
 
         const double pos = seek_ >= 0 ? seek_ * m_.end : m_.now();
         const Rect z = zones[kSeek].r;
@@ -82,11 +92,18 @@ public:
         g.fill(bar, h / 2, fade(ColorF(1, 1, 1, .13f), a));
         if (m_.end > 0) {
             bar.right = lerp(bar.left, bar.right, clamp01((float)(pos / m_.end)));
-            if (width(bar) > 1) g.fill(bar, std::min(h, width(bar)) / 2, fade(theme::accent, a));
+            if (width(bar) > 1) g.fill(bar, std::min(h, width(bar)) / 2, fade(tone(), a));
             g.circle(bar.right, cy, 5.5f * hot, fade(theme::text, a * hot));
         }
         g.text(timeText(pos), {r.left, z.top, z.left - 6, z.bottom}, 10.5f, fade(theme::dim, a), Align::Left, theme::mono);
         if (m_.end > 0) g.text(timeText(m_.end), {z.right + 2, z.top, r.right, z.bottom}, 10.5f, fade(theme::dim, a), Align::Right, theme::mono);
+        if (words()) {                // строка песни, которая звучит сейчас
+            lyricRect_ = {r.left, z.bottom + 2, r.right, z.bottom + 24};
+            const int i = words_->at(pos);
+            const std::wstring now = i >= 0 ? words_->lines[i].second : L"", soon = i + 1 < (int)words_->lines.size() ? words_->lines[i + 1].second : L"";
+            if (!now.empty()) g.text(now, lyricRect_, 12.5f, fade(theme::text, a * .95f), Align::Center, theme::ui, 500);
+            else g.text(i < 0 && !soon.empty() ? L"♪  " + soon : L"♪", lyricRect_, 11.5f, fade(theme::faint, a), Align::Center);
+        }
     }
 
     // ---- свёрнутый вид ----
@@ -104,7 +121,7 @@ public:
         barsRect_ = {r.right - 22, r.top + 5, r.right + 1, r.bottom - 5};
         for (int i = 0; i < 4; ++i) {
             const float still[4] = {.35f, .75f, .5f, .25f}, h = 3 + 12 * (!m_.playing ? 0.f : host.quiet() ? still[i] : bar_[i]), x = r.right - 20 + i * 5.f;
-            g.fill({x, cy - h / 2, x + 3, cy + h / 2}, 1.5f, fade(m_.playing ? theme::accent : theme::dim, a));
+            g.fill({x, cy - h / 2, x + 3, cy + h / 2}, 1.5f, fade(m_.playing ? tone() : theme::dim, a));
         }
     }
 
@@ -118,6 +135,7 @@ public:
         if (!m_.has) return 0;
         if (open) {
             if (!m_.playing) return 0;
+            if (host.cfg().bars && !host.quiet()) return 70;
             const double p = m_.now();  // ровно к смене секунды на счётчике
             return (UINT)((1 - (p - std::floor(p))) * 1000 / m_.rate) + 10;
         }
@@ -127,13 +145,18 @@ public:
     }
     void onTick() override {
         if (!m_.playing) { if (chipWas_ != chipVisible()) { chipWas_ = chipVisible(); host.relayout(); } return; }
-        if (host.isOpen()) {  // только строка с прогрессом
+        if (host.isOpen()) {  // только строка с прогрессом, полоски и текст песни
             const Rect z = zones[kSeek].r;
+            if (host.cfg().bars && !host.quiet()) { levels(); host.invalidate(eqRect_); }
             host.invalidate({z.left - 42, z.top, z.right + 42, z.bottom});
+            if (words()) host.invalidate(lyricRect_);
             return;
         }
         if (!host.onChip(this)) return;
-        // Полоски идут от настоящего звука. Масштаб подстраивается, чтобы жили и при тихой музыке.
+        if (levels()) host.invalidate(barsRect_);
+    }
+    // Полоски идут от настоящего звука. Масштаб подстраивается, чтобы жили и при тихой музыке.
+    bool levels() {
         const float raw = audio_.peak();
         top_ = std::max({raw, top_ * .985f, .0004f});
         const float p = std::pow(clamp01(raw / top_), 1.3f);
@@ -146,7 +169,7 @@ public:
             moved = moved || std::fabs(v - bar_[i]) > .02f;
             bar_[i] = v;
         }
-        if (moved) host.invalidate(barsRect_);
+        return moved;
     }
 
 private:
@@ -166,7 +189,10 @@ private:
     MediaState m_;
     Track cur_, old_;
     float trans_ = 1, morph_ = 0, seek_ = -1, bar_[4]{}, top_ = 0;
-    Rect barsRect_{};
+    Rect barsRect_{}, eqRect_{}, lyricRect_{};
+    std::shared_ptr<Lyrics> words_;
+    std::wstring wordsFor_;     // для какого трека искали
+    std::shared_ptr<int> alive_ = std::make_shared<int>(0);   // ответ сети может прийти, когда блока уже нет
     int dir_ = 1;
     unsigned seed_ = 7;
     bool awake_ = false, quiet_ = true, chipWas_ = false;
@@ -207,12 +233,38 @@ private:
             if (!changed || s.art != old_.art) { cur_.art = s.art; cur_.drop(); cur_.fade = 0; }
             else { cur_.art = s.art; cur_.fade = 1; }
         }
+        if (host.cfg().lyrics && s.has) wantWords();
+        else if (words_) { words_ = nullptr; wordsFor_.clear(); }
         chipWas_ = chipVisible();
         host.relayout();
         if (changed && s.has && s.playing && !quiet_ && !host.isOpen()) trackToast();
         quiet_ = false;
     }
 
+    // Текст ищем один раз на трек. Если длительность ещё неизвестна, ждём её: по ней отсекаются чужие песни.
+    bool words() const { return words_ && words_->synced() && host.cfg().lyrics && m_.has && wordsFor_ == m_.title + L"\t" + m_.artist; }
+    void wantWords() {
+        const std::wstring key = m_.title + L"\t" + m_.artist;
+        if (key == wordsFor_ || m_.title.empty() || m_.end <= 0) return;
+        wordsFor_ = key;
+        words_ = nullptr;
+        std::weak_ptr<int> alive = alive_;
+        Host* h = &host;
+        findLyrics(m_.title, m_.artist, m_.end, [this, key, alive, h](std::shared_ptr<Lyrics> l) {
+            h->post([this, key, l, alive] {
+                if (alive.expired() || key != wordsFor_) return;     // блок пересоздан или трек уже сменился
+                words_ = l;
+                host.relayout();
+            });
+        });
+    }
+    // Цвет обложки вместо своего зелёного; плавно переходит при смене трека.
+    ColorF tone() const {
+        const ColorF a = cur_.art && cur_.art->tint.a > 0 ? cur_.art->tint : theme::accent, b = old_.art && old_.art->tint.a > 0 ? old_.art->tint : theme::accent;
+        const float t = smooth(trans_) * (cur_.art ? smooth(cur_.fade) : 1.f);
+        const ColorF from = trans_ < 1 ? b : theme::accent;
+        return {lerp(from.r, a.r, t), lerp(from.g, a.g, t), lerp(from.b, a.b, t), 1};
+    }
     void trackToast() {
         auto& g = host.gfx();
         const std::wstring t = cur_.title, ar = cur_.artist;
@@ -251,7 +303,7 @@ private:
         auto& g = host.gfx();
         auto& z = zones[kToggle];
         const float cx = (z.r.left + z.r.right) / 2, cy = (z.r.top + z.r.bottom) / 2, r = 17 * (1 + .05f * z.hover - .1f * z.press);
-        g.circle(cx, cy, r, fade(theme::accent, a * (.92f + .08f * z.hover)));
+        g.circle(cx, cy, r, fade(tone(), a * (.92f + .08f * z.hover)));
         const ColorF ink(0x07110b);
         const float m = m_.has ? morph_ : 0;
         g.icon(Icon::Play, cx + .5f, cy, 19 * (1 - .4f * m), fade(ink, a * (1 - m)));

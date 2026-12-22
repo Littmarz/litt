@@ -770,6 +770,7 @@ private:
         flip(m, L"Всплывашки", cfg_.popups, Redo::Nothing);
         flip(m, L"Глаза", cfg_.eyes, Redo::Blocks);
         flip(m, L"Живой эквалайзер", cfg_.bars, Redo::Nothing);
+        flip(m, L"Текст песни", cfg_.lyrics, Redo::Blocks);
         flip(m, L"Помнить скопированное", cfg_.clips, Redo::Blocks);
         flip(m, L"Прятаться в полном экране", cfg_.hideFullscreen, Redo::Full);
         flip(m, L"Оставаться поверх видео", cfg_.overVideo, Redo::Full);

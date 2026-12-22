@@ -135,6 +135,7 @@ void Settings::load() {
     devices = num(L"devices", 1) != 0;
     popups = num(L"popups", 1) != 0;
     eyes = num(L"eyes", 1) != 0;
+    lyrics = num(L"lyrics", 0) != 0;
     overVideo = num(L"overVideo", 1) != 0;
     blocks = split(order, L',');
     tabs = split(str(L"island", L"tabs", L"player,study,pocket"), L',');
@@ -155,6 +156,7 @@ void Settings::save() {
     put(L"devices", devices ? L"1" : L"0");
     put(L"popups", popups ? L"1" : L"0");
     put(L"eyes", eyes ? L"1" : L"0");
+    put(L"lyrics", lyrics ? L"1" : L"0");
     put(L"overVideo", overVideo ? L"1" : L"0");
     onlyYandex = players == L"yandex";
     put(L"onlyYandex", onlyYandex ? L"1" : L"0");
