@@ -51,6 +51,7 @@ public:
     bool passed(const std::wstring& name, int day) const;
     bool passed(const Lesson& l, int day) const { return !l.exam() && passed(l.name, day); }
     void togglePassed(const std::wstring& name, int day);
+    static bool sameSubject(const std::wstring& a, const std::wstring& b);   // одно и то же название, записанное по-разному
     void want(int day);                             // загрузить неделю, если её нет или она устарела
     State state(int day) const;
     std::vector<Lesson> day(int day) const;         // пары своей подгруппы

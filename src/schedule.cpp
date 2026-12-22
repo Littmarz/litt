@@ -278,6 +278,7 @@ void Schedule::loadPassed() {
         if (t != std::string::npos && term >= termOf(today())) passed_.push_back({term, wide(line.substr(t + 1))});   // прошлые семестры забываем
     }
 }
+bool Schedule::sameSubject(const std::wstring& a, const std::wstring& b) { return subjectKey(a) == subjectKey(b); }
 bool Schedule::passed(const std::wstring& name, int day) const {
     return !passed_.empty() && std::find(passed_.begin(), passed_.end(), std::pair(termOf(day), subjectKey(name))) != passed_.end();
 }

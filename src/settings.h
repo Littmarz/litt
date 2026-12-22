@@ -11,6 +11,7 @@ struct Settings {
     // так что видео в браузере не вытесняет музыку; any - кто сейчас играет.
     std::wstring players = L"music";
     bool gpu = false;         // рисовать видеокартой вместо процессора (больше памяти)
+    bool eyes = true;         // два глаза в свёрнутом острове
     bool popups = true;       // всплывашки: громкость, наушники, батарея
     bool devices = true;      // заряд наушников и других устройств Bluetooth
     bool chipAll = true;      // свёрнутый вид: время, пара и трек вместе; иначе что-то одно
@@ -26,7 +27,7 @@ struct Settings {
     int top = 6;              // отступ сверху
     int offset = 0;           // сдвиг от центра по горизонтали
     std::wstring monitor;     // имя вида \\.\DISPLAY1, пусто - основной
-    std::vector<std::wstring> blocks{L"clock", L"gadgets", L"player", L"volume", L"launcher", L"lessons", L"labs", L"clipboard", L"notes"};
+    std::vector<std::wstring> blocks{L"clock", L"eyes", L"gadgets", L"player", L"volume", L"launcher", L"lessons", L"labs", L"clipboard", L"notes"};
     std::vector<std::wstring> tabs{L"player", L"study", L"pocket"};   // включённые вкладки
     std::vector<std::wstring> launch;
 

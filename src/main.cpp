@@ -768,6 +768,7 @@ private:
         flip(m, L"Всегда видны время и пара", cfg_.chipAll, Redo::Blocks);
         flip(m, L"Заряд устройств", cfg_.devices, Redo::Blocks);
         flip(m, L"Всплывашки", cfg_.popups, Redo::Nothing);
+        flip(m, L"Глаза", cfg_.eyes, Redo::Blocks);
         flip(m, L"Живой эквалайзер", cfg_.bars, Redo::Nothing);
         flip(m, L"Помнить скопированное", cfg_.clips, Redo::Blocks);
         flip(m, L"Прятаться в полном экране", cfg_.hideFullscreen, Redo::Full);
