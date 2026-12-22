@@ -770,7 +770,6 @@ private:
         flip(m, L"Время, пара и трек вместе", cfg_.chipAll, Redo::Blocks);
         flip(m, L"Заряд устройств", cfg_.devices, Redo::Blocks);
         flip(m, L"Всплывашки", cfg_.popups, Redo::Nothing);
-        flip(m, L"Глаза", cfg_.eyes, Redo::Blocks);
         flip(m, L"Живой эквалайзер", cfg_.bars, Redo::Nothing);
         flip(m, L"Текст песни", cfg_.lyrics, Redo::Blocks);
         flip(m, L"Помнить скопированное", cfg_.clips, Redo::Blocks);
