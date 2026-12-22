@@ -20,7 +20,7 @@ public:
 
     void start() override {
         awake_ = true;
-        media_.start(host.cfg().onlyYandex);
+        media_.start(host.cfg().players == L"yandex" ? Media::Yandex : host.cfg().players == L"any" ? Media::Any : Media::Music);
         audio_.start([this] { host.post([this] { if (awake_) audio_.reopen(); }); });
     }
     void stop() override {

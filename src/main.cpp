@@ -769,19 +769,22 @@ private:
         flip(m, L"Заряд устройств", cfg_.devices, Redo::Blocks);
         flip(m, L"Всплывашки", cfg_.popups, Redo::Nothing);
         flip(m, L"Живой эквалайзер", cfg_.bars, Redo::Nothing);
-        flip(m, L"Только Яндекс Музыка", cfg_.onlyYandex, Redo::Blocks);
         flip(m, L"Помнить скопированное", cfg_.clips, Redo::Blocks);
         flip(m, L"Прятаться в полном экране", cfg_.hideFullscreen, Redo::Full);
         flip(m, L"Оставаться поверх видео", cfg_.overVideo, Redo::Full);
         m.rows.push_back({L"Запускать вместе с Windows", autostartEnabled(), [this] { setAutostart(!autostartEnabled()); }});
-        Menu::Row tabs{L"Вкладки"}, size{L"Размер"}, mon{L"Монитор"};
+        Menu::Row tabs{L"Вкладки"}, size{L"Размер"}, mon{L"Монитор"}, play{L"Плеер"};
+        for (auto [k, t] : {std::pair{L"yandex", L"Только ЯМ"}, {L"music", L"Музыка главнее"}, {L"any", L"Кто играет"}}) {
+            play.picks.push_back({t, cfg_.players == k, [this, k] { cfg_.players = k; change(Redo::Blocks); }});
+            if (cfg_.players == k) play.side = k == std::wstring(L"yandex") ? L"ЯМ" : k == std::wstring(L"music") ? L"музыка" : L"любой";
+        }
         for (auto& t : kTabs)
             tabs.picks.push_back({t.page, !tabOff(t.page), [this, k = std::wstring(t.key)] { if (!std::erase(cfg_.tabs, k)) cfg_.tabs.push_back(k); change(Redo::Blocks); }});
         for (int s : {85, 100, 115, 130, 150})
             size.picks.push_back({std::to_wstring(s) + L"%", cfg_.scale == s, [this, s] { cfg_.scale = s; change(Redo::Place); }});
         tabs.side = std::to_wstring(cfg_.tabs.size()) + L" из " + std::to_wstring(ARRAYSIZE(kTabs));
         size.side = std::to_wstring(cfg_.scale) + L"%";
-        m.rows.push_back(tabs); m.rows.push_back(size);
+        m.rows.push_back(play); m.rows.push_back(tabs); m.rows.push_back(size);
         if (const auto v = monitors(); v.size() > 1) {
             for (size_t i = 0; i < v.size() && i < 3; ++i)
                 mon.picks.push_back({v[i].second, cfg_.monitor == v[i].first || (cfg_.monitor.empty() && v[i].main), [this, n = v[i].first] { cfg_.monitor = n; change(Redo::Place); }});

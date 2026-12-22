@@ -86,7 +86,7 @@ void Settings::load() {
     if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES)
         writeUtf16(path,
             L"; Настройки Litt. После правки: значок в трее -> Перечитать настройки.\r\n"
-            L"[island]\r\nhover=1\r\nbars=1\r\nhideFullscreen=1\r\noverVideo=1\r\nclips=1\r\nonlyYandex=0\r\nscale=100\r\n"
+            L"[island]\r\nhover=1\r\nbars=1\r\nhideFullscreen=1\r\noverVideo=1\r\nclips=1\r\nplayers=music\r\nscale=100\r\n"
             L"; 1 - рисовать видеокартой: больше памяти, выгоды обычно нет\r\ngpu=0\r\n"
             L"; отступ от верхнего края и сдвиг от центра (минус - влево)\r\ntop=6\r\noffset=0\r\n"
             L"; пусто - основной монитор, иначе имя вида \\\\.\\DISPLAY1\r\nmonitor=\r\n"
@@ -105,6 +105,8 @@ void Settings::load() {
     bars = num(L"bars", 1) != 0;
     hideFullscreen = num(L"hideFullscreen", 1) != 0;
     onlyYandex = num(L"onlyYandex", 0) != 0;
+    players = str(L"island", L"players", onlyYandex ? L"yandex" : L"any");   // старые файлы ведут себя как раньше
+    if (players != L"yandex" && players != L"music" && players != L"any") players = L"music";
     gpu = num(L"gpu", 0) != 0;
     scale = std::clamp(num(L"scale", 100), 70, 200);
     top = std::clamp(num(L"top", 6), 0, 400);
@@ -152,7 +154,9 @@ void Settings::save() {
     put(L"devices", devices ? L"1" : L"0");
     put(L"popups", popups ? L"1" : L"0");
     put(L"overVideo", overVideo ? L"1" : L"0");
+    onlyYandex = players == L"yandex";
     put(L"onlyYandex", onlyYandex ? L"1" : L"0");
+    put(L"players", players);
     put(L"scale", std::to_wstring(scale));
     put(L"monitor", monitor);
     std::wstring on;

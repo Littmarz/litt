@@ -80,7 +80,8 @@ static std::shared_ptr<Art> decode(wss::IRandomAccessStreamReference const& ref,
 struct Media::Impl : std::enable_shared_from_this<Media::Impl> {
     Callback cb;
     std::atomic<unsigned> bits{0};
-    std::atomic<bool> running{false}, only{false}, active{false};
+    std::atomic<bool> running{false}, active{false};
+    std::atomic<int> mode{Media::Music};
     std::mutex m;             // защищает cur
     Session cur{nullptr};
 
@@ -162,6 +163,11 @@ struct Media::Impl : std::enable_shared_from_this<Media::Impl> {
         }
     }
 
+    static bool browser(const std::wstring& id) {   // id в нижнем регистре
+        for (auto* b : {L"chrome", L"msedge", L"edge", L"firefox", L"308046b0af4a39cb", L"opera", L"brave", L"vivaldi", L"arc"})
+            if (id.find(b) != std::wstring::npos) return true;
+        return id.find(L"yandex") != std::wstring::npos && id.find(L"music") == std::wstring::npos;   // Яндекс Браузер
+    }
     bool read(unsigned b) {
         Session best{nullptr};
         int bestScore = -1;
@@ -169,11 +175,14 @@ struct Media::Impl : std::enable_shared_from_this<Media::Impl> {
         if (auto c = mgr.GetCurrentSession()) curId = c.SourceAppUserModelId();
         for (auto& u : subs) {
             std::wstring id{u.s.SourceAppUserModelId()};
-            const bool ya = id.find(L"yandex") != std::wstring::npos;
-            if (only && !ya) continue;
+            CharLowerW(id.data());
+            const bool ya = id.find(L"yandex") != std::wstring::npos && id.find(L"music") != std::wstring::npos;
+            if (mode == Media::Yandex && !ya) continue;
             auto info = u.s.GetPlaybackInfo();
             if (!info || info.PlaybackStatus() == Status::Closed) continue;
-            int sc = (info.PlaybackStatus() == Status::Playing ? 4 : 0) + (ya ? 2 : 0) + (id == curId ? 1 : 0);
+            // В режиме «музыка главнее» приложение-плеер остаётся на острове и на паузе, пока в браузере идёт видео.
+            const bool app = mode == Media::Music && !browser(id);
+            int sc = (app ? 8 : 0) + (info.PlaybackStatus() == Status::Playing ? 4 : 0) + (ya ? 2 : 0) + (u.s.SourceAppUserModelId() == curId ? 1 : 0);
             if (sc > bestScore) { bestScore = sc; best = u.s; }
         }
         if (!best) return false;
@@ -231,7 +240,7 @@ Media::~Media() {
     { std::lock_guard g(p_->cbLock); p_->cb = nullptr; }
     stop();
 }
-void Media::start(bool only) { p_->only = only; p_->active = true; p_->raise(kStart); }
+void Media::start(Mode m) { p_->mode = m; p_->active = true; p_->raise(kStart); }
 void Media::stop() { p_->active = false; p_->raise(kStop); }
 void Media::toggle() { p_->command([](Session& s) { s.TryTogglePlayPauseAsync(); }); }
 void Media::next() { p_->command([](Session& s) { s.TrySkipNextAsync(); }); }

@@ -16,7 +16,11 @@ struct MediaState {
     ULONGLONG stamp = 0;     // GetTickCount64 в момент чтения pos
     std::shared_ptr<Art> art;
 
-    bool yandex() const { return app.find(L"yandex") != std::wstring::npos; }
+    bool yandex() const {     // приложение Яндекс Музыка, а не Яндекс Браузер
+        std::wstring a = app;
+        CharLowerW(a.data());
+        return a.find(L"yandex") != std::wstring::npos && a.find(L"music") != std::wstring::npos;
+    }
     double now() const {
         double p = pos + (playing ? (GetTickCount64() - stamp) / 1000.0 * rate : 0);
         return end > 0 ? std::min(p, end) : p;
@@ -31,7 +35,8 @@ public:
     using Callback = std::function<void(const MediaState&)>;
     explicit Media(Callback cb);   // cb зовётся из фонового потока
     ~Media();
-    void start(bool onlyYandex);
+    enum Mode { Yandex, Music, Any };
+    void start(Mode m);
     void stop();                   // отписка от всех событий
     void toggle();
     void next();

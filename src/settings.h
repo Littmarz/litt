@@ -6,7 +6,10 @@ struct Settings {
     bool hover = true;        // раскрывать при наведении (иначе по клику)
     bool bars = true;         // живые полоски эквалайзера в свёрнутом виде
     bool hideFullscreen = true;
-    bool onlyYandex = false;  // показывать только приложение Яндекс Музыка
+    bool onlyYandex = false;  // старая галочка, теперь это players=yandex
+    // Какой плеер показывать: yandex - только Яндекс Музыка; music - любые, но музыкальные приложения главнее браузера,
+    // так что видео в браузере не вытесняет музыку; any - кто сейчас играет.
+    std::wstring players = L"music";
     bool gpu = false;         // рисовать видеокартой вместо процессора (больше памяти)
     bool popups = true;       // всплывашки: громкость, наушники, батарея
     bool devices = true;      // заряд наушников и других устройств Bluetooth
