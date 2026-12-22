@@ -33,7 +33,9 @@ public:
     float panelHeight() override {
         if (adding_) return kHead + std::min(options().size(), kMaxPick) * kPick + 30;
         if (!shown()) return 0;
-        return std::max(host.room(this), kRow * 2 + kFoot);   // вся высота вкладки под парами-переключателем
+        // По числу предметов, но не выше вкладки: лишнее листается колесом, пустого места снизу нет.
+        const float want = std::max<size_t>(items_.size(), 1) * kRow + kFoot + 4;
+        return std::min(want, std::max(host.room(this), kRow * 2 + kFoot));
     }
 
     void layout(Rect r) override {
@@ -111,7 +113,7 @@ private:
     enum class Act { Toggle, Pick, Custom, Cell, Row };
     struct Hit { Rect r; Act act; int i = 0, k = 0; Rect cell{}; };   // cell - сама клетка, r шире на промежуток
     struct Geo { std::vector<Rect> cells; float nameRight = 0, gap = 5; };
-    static constexpr float kHead = 30, kRow = 34, kPick = 27, kFoot = 28, kCell = 18, kGap = 5, kName = 110;
+    static constexpr float kHead = 30, kRow = 30, kPick = 27, kFoot = 28, kCell = 14, kGap = 4, kName = 110;
     static constexpr size_t kMaxPick = 7, kMaxLabs = 32, kPerLine = 16;
 
     std::shared_ptr<Schedule> sched_;
@@ -245,10 +247,9 @@ private:
     void drawCell(Rect r, char st, float hover, float press, float a) {
         auto& g = host.gfx();
         r = inflate(r, hover * .6f - press * 1.2f);
-        const float rad = std::min(5.f, width(r) * .3f);
+        const float rad = std::min(4.f, width(r) * .3f);
         if (st == '2') {
-            g.fill(r, rad, fade(theme::accent, a));
-            if (width(r) >= 13) g.icon(Icon::Check, (r.left + r.right) / 2, (r.top + r.bottom) / 2, width(r) * .8f, fade(ColorF(0x07110b), a));
+            g.fill(r, rad, fade(theme::accent, a));          // сдана - просто мятная, без галочки
         } else if (st == '1') {
             g.fill(r, rad, fade(theme::accent, a * .22f));
             g.stroke(inflate(r, -.6f), rad - .6f, fade(theme::accent, a * .9f), 1.2f);
