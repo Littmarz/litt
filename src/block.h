@@ -88,6 +88,24 @@ struct Block {
 };
 
 // Тонкая полоска справа у списка, который прокручивается колесом.
+// Надпись, которая меняется плавно: старая уходит вверх и тает, новая приходит снизу, за 220 мс.
+// Кадры просит только пока идёт смена, в покое ничего не стоит.
+struct Swap {
+    std::wstring now, was;
+    ULONGLONG at = 0;
+    template <class F> void draw(Host& h, const std::wstring& s, float a, F&& f) {   // f(текст, прозрачность)
+        if (s != now) { was = now; now = s; at = was.empty() ? 0 : GetTickCount64(); }
+        const float t = at ? smooth(std::min(1.f, (GetTickCount64() - at) / 220.f)) : 1.f;
+        auto& g = h.gfx();
+        if (t < 1) {
+            g.nudge(-5 * t); f(was, a * (1 - t));
+            g.nudge(5 * (1 - t)); f(now, a * t);
+            g.nudge(0);
+            h.animate();
+        } else f(now, a);
+    }
+};
+
 inline void drawScroll(Gfx& g, Rect area, size_t first, size_t shown, size_t total, float a) {
     if (!total || shown >= total) return;
     const float h = height(area), x = area.right + 10, y = area.top + h * first / total;

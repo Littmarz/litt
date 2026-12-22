@@ -17,8 +17,8 @@ public:
         return 0;
     }
     void drawChip(Side s, Rect r, float a) override {
-        if (s == Side::Center) host.gfx().text(clock(), r, 12.5f, fade(theme::text, a), Align::Center, theme::mono, 500);
-        else battery(r, a, Align::Center);
+        if (s == Side::Center) time_.draw(host, clock(), a, [&](const std::wstring& t, float k) { host.gfx().text(t, r, 12.5f, fade(theme::text, k), Align::Center, theme::mono, 500); });
+        else battery(r, a, Align::Center, &pctSwap_);
     }
 
     float panelHeight() override { return 24; }
@@ -41,6 +41,7 @@ public:
 
 private:
     bool has_ = false, ac_ = false;
+    Swap time_, pctSwap_;
     int pct_ = 0;
 
     bool showBattery() const { return has_ && ((!ac_ && pct_ <= 20) || (host.cfg().chipAll && ac_ && pct_ < 95)); }
@@ -81,14 +82,16 @@ private:
             });
         }
     }
-    float battery(Rect r, float a, Align al) {
+    float battery(Rect r, float a, Align al, Swap* sw = nullptr) {
         auto& g = host.gfx();
         const auto txt = std::to_wstring(pct_) + L"%";
         const ColorF c = fade(ac_ ? theme::accent : pct_ <= 20 ? theme::warn : theme::dim, a);
         const float tw = g.textWidth(txt, 11, theme::mono), w = tw + (ac_ ? 13.f : 0.f);
         const float x = al == Align::Right ? r.right - w : (r.left + r.right - w) / 2, cy = (r.top + r.bottom) / 2;
         if (ac_) g.icon(Icon::Bolt, x + 5, cy, 12, c);
-        g.text(txt, {x + w - tw - 1, r.top, x + w + 3, r.bottom}, 11, c, Align::Left, theme::mono);
+        const Rect tr{x + w - tw - 1, r.top, x + w + 3, r.bottom};
+        if (sw) sw->draw(host, txt, 1.f, [&](const std::wstring& t, float k) { g.text(t, tr, 11, fade(c, k), Align::Left, theme::mono); });
+        else g.text(txt, tr, 11, c, Align::Left, theme::mono);
         return w;
     }
 };

@@ -179,7 +179,9 @@ public:
             const ColorF c = fade(d.pct <= kLow ? theme::warn : theme::faint, a);
             g.icon(d.audio ? Icon::Headphones : Icon::Device, x + 6, cy, 13, d.pct <= kLow ? c : fade(theme::dim, a * .8f));
             const float tw = g.textWidth(t, 11, theme::mono);
-            g.text(t, {x + 14, r.top, x + 14 + tw + 2, r.bottom}, 11, d.pct <= kLow ? c : fade(theme::dim, a), Align::Left, theme::mono);
+            const ColorF tc = d.pct <= kLow ? c : fade(theme::dim, a);
+            const Rect tr{x + 14, r.top, x + 14 + tw + 2, r.bottom};
+            swaps_[d.mac].draw(host, t, 1.f, [&](const std::wstring& s, float k) { g.text(s, tr, 11, fade(tc, k), Align::Left, theme::mono); });
             x += 15 + tw + 6;
         }
     }
@@ -191,6 +193,7 @@ public:
 private:
     HWND wnd_{};
     HDEVNOTIFY note_{};
+    std::map<std::wstring, Swap> swaps_;   // плавная смена процента у каждого устройства
     std::vector<Gadget> list_;
     bool known_ = false;
     bool busy_ = false;

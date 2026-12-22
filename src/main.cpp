@@ -372,6 +372,7 @@ private:
         float lw = 0, cw = 0, rw = 0;
         for (auto& b : blocks_) if (onChip(b.get())) { lw += b->chipWidth(Side::Left); cw += b->chipWidth(Side::Center); rw += b->chipWidth(Side::Right); }
         float lx = line.left + 8, rx = line.right - 8 - rw, mx = (lx + lw + rx) / 2 - cw / 2;
+        gfx_.baseline((line.top + line.bottom) / 2 + 4.3f);   // время, пара и проценты на одной линии
         for (auto& b : blocks_)
             for (Side s : {Side::Left, Side::Center, Side::Right}) {
                 const float w = onChip(b.get()) ? b->chipWidth(s) : 0;
@@ -380,6 +381,7 @@ private:
                 b->drawChip(s, {x, line.top, x + w, line.bottom}, a);
                 x += w;
             }
+        gfx_.baseline(0);
     }
     void draw(const Rect* part = nullptr) {
         if (!gfx_.begin(scale_, part)) return;
@@ -765,7 +767,7 @@ private:
         m.rows.clear();
         if (extra.act) m.rows.push_back(extra);
         flip(m, L"Раскрывать при наведении", cfg_.hover, Redo::Nothing);
-        flip(m, L"Всегда видны время и пара", cfg_.chipAll, Redo::Blocks);
+        flip(m, L"Время, пара и трек вместе", cfg_.chipAll, Redo::Blocks);
         flip(m, L"Заряд устройств", cfg_.devices, Redo::Blocks);
         flip(m, L"Всплывашки", cfg_.popups, Redo::Nothing);
         flip(m, L"Глаза", cfg_.eyes, Redo::Blocks);

@@ -110,14 +110,17 @@ public:
     int chipRank() override { return chipVisible() ? 2 : 0; }
     float chipWidth(Side s) override {
         if (!chipVisible()) return 0;
+        if (s == Side::Left) return 0;      // обложка только в раскрытом виде
         return s != Side::Center ? 26.f : host.cfg().chipAll ? 0.f : cur_.title.empty() ? 8.f : std::min(host.gfx().textWidth(cur_.title, 12.f), 150.f) + 14;
     }
     void drawChip(Side s, Rect r, float a) override {
         auto& g = host.gfx();
         const float cy = (r.top + r.bottom) / 2;
         a *= m_.playing ? 1.f : .55f;
-        if (s == Side::Left) { cover(cur_, rectWH(r.left, cy - 11, 22, 22), 7, a); return; }
-        if (s == Side::Center) { g.text(cur_.title, {r.left + 4, r.top, r.right - 4, r.bottom}, 12, fade(theme::text, a * .92f)); return; }
+        if (s == Side::Center) {
+            titleSwap_.draw(host, cur_.title, a, [&](const std::wstring& t, float k) { g.text(t, {r.left + 4, r.top, r.right - 4, r.bottom}, 12, fade(theme::text, k * .92f)); });
+            return;
+        }
         barsRect_ = {r.right - 22, r.top + 5, r.right + 1, r.bottom - 5};
         for (int i = 0; i < 4; ++i) {
             const float still[4] = {.35f, .75f, .5f, .25f}, h = 3 + 12 * (!m_.playing ? 0.f : host.quiet() ? still[i] : bar_[i]), x = r.right - 20 + i * 5.f;
@@ -191,6 +194,7 @@ private:
     float trans_ = 1, morph_ = 0, seek_ = -1, bar_[4]{}, top_ = 0;
     Rect barsRect_{}, eqRect_{}, lyricRect_{};
     std::shared_ptr<Lyrics> words_;
+    Swap titleSwap_;
     std::wstring wordsFor_;     // для какого трека искали
     std::shared_ptr<int> alive_ = std::make_shared<int>(0);   // ответ сети может прийти, когда блока уже нет
     int dir_ = 1;

@@ -122,8 +122,15 @@ IDWriteTextLayout* Gfx::layout(const std::wstring& s, float size, const wchar_t*
 
 void Gfx::text(const std::wstring& s, Rect r, float size, ColorF c, Align a, const wchar_t* font, int weight) {
     if (s.empty() || c.a <= 0.003f || width(r) < 2) return;
-    if (auto* l = layout(s, size, font, weight, width(r), a))
-        dc_->DrawTextLayout({r.left, (r.top + r.bottom - size * 1.6f) / 2}, l, brush(c), D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+    if (auto* l = layout(s, size, font, weight, width(r), a)) {
+        float y = (r.top + r.bottom - size * 1.6f) / 2;
+        if (base_) {        // строка в рамке высотой size*1.6 стоит по центру: её базовая линия - на base_
+            DWRITE_LINE_METRICS lm{};
+            UINT32 n = 0;
+            if (SUCCEEDED(l->GetLineMetrics(&lm, 1, &n)) && n) y = base_ - ((size * 1.6f - lm.height) / 2 + lm.baseline);
+        }
+        dc_->DrawTextLayout({r.left, y + nudge_}, l, brush(c), D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+    }
 }
 
 IDWriteTextLayout* Gfx::wrapped(const std::wstring& s, float size, float w) {

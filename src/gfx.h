@@ -33,7 +33,11 @@ public:
     ComPtr<ID2D1Bitmap1> bitmap(UINT w, UINT h, const void* bgraPremul);
     ID2D1DeviceContext* dc() { return dc_.Get(); }
 
+    // Свёрнутый вид: все надписи на одной базовой линии y, независимо от шрифта и размера. 0 - как обычно, по центру.
+    void baseline(float y) { base_ = y; }
+    void nudge(float dy) { nudge_ = dy; }   // сдвиг надписей по вертикали, для смены текста
 private:
+    float base_ = 0, nudge_ = 0;
     struct Cached { std::wstring key; ComPtr<IDWriteTextLayout> layout; };
     IDWriteTextLayout* layout(const std::wstring& s, float size, const wchar_t* font, int weight, float w, Align a);
     IDWriteTextLayout* wrapped(const std::wstring& s, float size, float w);

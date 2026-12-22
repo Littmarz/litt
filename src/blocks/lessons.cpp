@@ -25,7 +25,7 @@ public:
         auto& g = host.gfx();
         g.circle(r.left + 4, (r.top + r.bottom) / 2, 1.6f, fade(soon_ ? theme::accent : theme::faint, a));
         r.left += 11;
-        g.text(chip_, r, 11.5f, fade(soon_ ? theme::text : theme::dim, a));
+        swap_.draw(host, chip_, a, [&](const std::wstring& t, float k) { g.text(t, r, 11.5f, fade(soon_ ? theme::text : theme::dim, k)); });
     }
     UINT tick(bool) override {
         SYSTEMTIME t; GetLocalTime(&t);
@@ -121,6 +121,7 @@ private:
     static constexpr int kSoon = 20;      // за сколько минут пара появляется в свёрнутом виде
     std::shared_ptr<Schedule> sched_;
     std::wstring chip_;
+    Swap swap_;
     bool soon_ = false;
     int scroll_ = -1;    // первая показанная пара, -1 - ближайшая
     int day_ = 0;        // выбранный день, 0 - ближайший с парами
@@ -455,7 +456,7 @@ private:
         const int t = today(), now = nowMinutes();
         auto tail = [](const Lesson& l) { return shortName(l.name) + (l.room.empty() ? L"" : L", " + l.room); };
         soon_ = !host.cfg().chipAll;
-        if (host.cfg().chipAll) {            // ближайшая пара видна весь день, предметы с автоматом пропускаем
+        if (host.cfg().chipAll) {            // пара видна за час до начала и пока идёт, предметы с автоматом пропускаем
             auto next = [&](int d, int from) {
                 auto v = sched_->day(d);
                 std::erase_if(v, [&](auto& l) { return sched_->passed(l, d); });
@@ -466,10 +467,9 @@ private:
                 const int left = l.start - now;
                 soon_ = left <= kSoon;
                 if (left <= 0) chip_ = L"до " + hm(l.end()) + L" " + tail(l);
-                else if (left <= 90) chip_ = L"через " + std::to_wstring(left) + L" мин " + tail(l);
-                else chip_ = hm(l.start) + L" " + tail(l);
-            } else if (const Lesson n = next(t + 1, -1); !n.name.empty() && now >= 18 * 60) chip_ = L"завтра " + hm(n.start) + L" " + tail(n);
-            return;
+                else if (left <= 60) chip_ = L"через " + std::to_wstring(left) + L" мин " + tail(l);
+            }
+            return;                          // дальше вперёд - в раскрытом виде
         }
         for (auto& l : sched_->day(t))       // первая, которая вот-вот начнётся, даже если текущая ещё идёт
             if (const int left = l.start - now; !l.gone && left > 0 && left <= kSoon && !sched_->passed(l, t)) { chip_ = L"через " + std::to_wstring(left) + L" мин " + tail(l); break; }
