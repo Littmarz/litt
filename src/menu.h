@@ -2,19 +2,7 @@
 #pragma once
 #include "block.h"
 
-struct Menu {
-    struct Pick { std::wstring text; bool on = false; std::function<void()> act; };
-    struct Row {
-        std::wstring title;
-        bool on = false;
-        std::function<void()> act;   // переключатель или действие
-        std::vector<Pick> picks;     // если не пусто - варианты во всплывающем подменю
-        std::wstring side;           // что выбрано сейчас, рядом со стрелкой
-        bool action = false;         // просто нажать, без переключателя
-    };
-    std::vector<Row> rows;
-    std::vector<Pick> foot;
-};
+// struct Menu - в block.h: строки меню нужны и блокам (правый клик)
 
 // Окно меню. Живёт, только пока открыто: закрылось - графика и память отданы обратно.
 // Подменю рисуется в том же окне сбоку, место под него прозрачное.

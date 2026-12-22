@@ -11,6 +11,7 @@ struct Settings {
     // так что видео в браузере не вытесняет музыку; any - кто сейчас играет.
     std::wstring players = L"music";
     bool gpu = false;         // рисовать видеокартой вместо процессора (больше памяти)
+    std::wstring study = L"pairs";   // вкладка «учёба»: pairs или labs, последний выбор
     bool apps = false;        // ряд приложений внизу плеера; список ярлыков в [launch] хранится и когда выключено
     bool popups = true;       // всплывашки: громкость, наушники, батарея
     bool devices = true;      // заряд наушников и других устройств Bluetooth

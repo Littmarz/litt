@@ -2,6 +2,8 @@
 #include "../sources.h"
 #include <ctime>
 
+int labsLeft(Schedule& s);   // labs.cpp
+
 class LessonsBlock : public Block {
 public:
     explicit LessonsBlock(Host& h) : Block(h), sched_(Schedule::get(h)) {
@@ -41,6 +43,10 @@ public:
 
     // ---- раскрытый вид ----
     float panelHeight() override {
+        if (!picking() && labsView()) return kSwitch;   // под переключателем - лабы
+        return (picking() ? 0.f : kSwitch) + pairsHeight();
+    }
+    float pairsHeight() {
         if (picking()) {
             if (schoolStep()) return kHead + rows().size() * kPick;
             return kHead + kField + (found_.empty() ? 34.f : std::min(found_.size(), kMaxPick) * kPick + (found_.size() > kMaxPick ? 12.f : 0.f)) + kFoot;
@@ -54,6 +60,18 @@ public:
             zones[n].r = z; zones[n].on = on; zones[n].click = std::move(f);
             ++n;
         };
+        // Переключатель «пары | лабы» (выбор запоминается). Его зоны - в конце: остальной код берёт зоны по номерам.
+        const Rect whole = r;
+        auto toggles = [&] {
+            sw_ = n;
+            left_ = labsLeft(*sched_);
+            put(rectWH(whole.left - 6, whole.top, 58, 26), true, [this] { view(L"pairs"); });
+            put(rectWH(whole.left + 56, whole.top, 74, 26), true, [this] { view(L"labs"); });
+        };
+        if (!picking()) {
+            r.top += kSwitch;
+            if (labsView()) { toggles(); zones.resize(n); return; }
+        }
         if (picking()) layoutPicker(r, put);
         else {
             put(rectWH(r.right - 52, r.top, 26, 26), true, [this] { go(-1); });
@@ -77,6 +95,7 @@ public:
                     put({r.left - 8, r.top + kHead + (i - from) * kRow, r.right + 8, r.top + kHead + (i - from + 1) * kRow - 2}, !list[i].exam(), [this, n = list[i].name] { togglePassed(n); });
             }
         }
+        if (!picking()) toggles();
         zones.resize(n);
     }
     bool wheel(int d) override {
@@ -96,6 +115,9 @@ public:
     void drawPanel(Rect r, float a) override {
         auto& g = host.gfx();
         if (picking()) { drawPicker(r, a * smooth(fade_)); return; }
+        drawSwitch(r, a);
+        r.top += kSwitch;
+        if (labsView()) return;
         const int d = current(), t = today();
         drawFoot(r, a);
         drawHead(r, a, d, t);
@@ -116,7 +138,7 @@ public:
     bool step(float dt) override { return approach(fade_, 1, dt, 12); }
 
 private:
-    static constexpr float kHead = 30, kRow = 38, kFoot = 26, kField = 36, kPick = 27;
+    static constexpr float kSwitch = 32, kHead = 30, kRow = 38, kFoot = 26, kField = 36, kPick = 27;
     static constexpr size_t kRows = 5, kMaxPick = 6;
     static constexpr int kSoon = 20;      // за сколько минут пара появляется в свёрнутом виде
     std::shared_ptr<Schedule> sched_;
@@ -128,6 +150,26 @@ private:
     float fade_ = 1;
     // выбор расписания
     bool picking_ = false;
+    int left_ = -1;              // сколько лаб осталось сдать, для переключателя
+    size_t sw_ = 0;              // номер первой зоны переключателя
+    bool labsView() const { return host.cfg().study == L"labs"; }
+    void view(const wchar_t* v) {
+        if (host.cfg().study == v) return;
+        host.cfg().study = v;
+        host.cfg().save();
+        host.relayout();
+    }
+    void drawSwitch(Rect r, float a) {
+        auto& g = host.gfx();
+        const bool labs = labsView();
+        const float y = r.top, w1 = g.textWidth(L"пары", 14, theme::ui, 600), w2 = g.textWidth(L"лабы", 14, theme::ui, 600), x2 = r.left + 62;
+        g.text(L"пары", {r.left, y, r.left + 56, y + 26}, 14, fade(labs ? theme::dim : theme::text, a * (labs ? .8f + .2f * zones[sw_].hover : 1.f)), Align::Left, theme::ui, 600);
+        g.text(L"лабы", {x2, y, x2 + 70, y + 26}, 14, fade(labs ? theme::text : theme::dim, a * (labs ? 1.f : .8f + .2f * zones[sw_ + 1].hover)), Align::Left, theme::ui, 600);
+        const float ux = labs ? x2 : r.left, uw = labs ? w2 : w1;
+        g.fill({ux, y + 25, ux + uw, y + 27}, 1, fade(theme::accent, a));
+        if (!labs && left_ > 0) g.text(std::to_wstring(left_), {x2 + w2 + 4, y + 1, x2 + w2 + 30, y + 15}, 9.5f, fade(theme::accent, a * .85f), Align::Left, theme::mono);
+        if (labs && left_ >= 0) g.text(left_ ? L"осталось сдать: " + std::to_wstring(left_) : L"всё сдано", {x2 + 80, y, r.right, y + 26}, 11, fade(left_ ? theme::dim : theme::accent, a), Align::Right, theme::mono);
+    }
     bool applied_ = false;                // группу уже выбрали, осталось только закрыть
     bool schools_ = false;                // шаг "где учишься"
     int level_ = 0;                       // список мест: 0 - ИРНИТУ и "другой", 1 - остальное, 2 - другие города

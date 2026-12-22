@@ -1,6 +1,20 @@
-// Лабы: по каждому предмету клетки "не сделана -> сделана -> сдана". Хранится в data/labs.txt.
+// Лабы: по каждому предмету строка с клетками "не сделана -> сделана -> сдана -> не сделана". Хранится в data/labs.txt.
+// Видны во вкладке «учёба», когда сверху выбрано «лабы» (переключатель рисует блок пар). Клетки сразу в строке,
+// число лаб, «всё сдано» и удаление - правым кликом по предмету, новый предмет - «+» внизу.
 #include "../schedule.h"
 #include <fstream>
+
+// Сколько лаб осталось сдать по всем предметам, кроме автоматов; -1 - отметок нет вообще. Нужна и блоку пар для переключателя.
+int labsLeft(Schedule& s) {
+    std::ifstream f(dataFile(L"labs.txt"), std::ios::binary);
+    int left = 0, total = 0;
+    for (std::string line; std::getline(f, line);) {
+        const size_t t = line.find('\t');
+        if (t == std::string::npos || s.passed(wide(line.substr(0, t)), today())) continue;
+        for (char c : line.substr(t + 1)) if (c >= '0' && c <= '2') { ++total; left += c != '2'; }
+    }
+    return total ? left : -1;
+}
 
 class LabsBlock : public Block {
 public:
@@ -11,79 +25,80 @@ public:
     }
     ~LabsBlock() override { sched_->unlisten(this); }
     const wchar_t* page() override { return L"учёба"; }
-    bool section() override { return true; }
     bool solo() override { return adding_; }
     bool busy() override { return adding_; }
-    void pageClosed() override { host.cancelInput(this); adding_ = false; first_ = 0; opened_ = -1; sortItems(); }
+    // Полностью сданное уходит вниз, когда вкладку закрыли: строка не убегает из-под мыши сразу после клика.
+    void pageClosed() override { host.cancelInput(this); adding_ = false; first_ = 0; sortItems(); }
 
     float panelHeight() override {
         if (adding_) return kHead + std::min(options().size(), kMaxPick) * kPick + 30;
-        if (items_.empty()) return kHead + 22;
-        float h = kHead;
-        for (size_t i = from(); i < last(); ++i) h += rowHeight(i);
-        return h;
+        if (!shown()) return 0;
+        return std::max(host.room(this), kRow * 2 + kFoot);   // вся высота вкладки под парами-переключателем
     }
 
     void layout(Rect r) override {
         hits_.clear();
-        if (!adding_) first_ = from();
-        float y = r.top + kHead;
-        add(rectWH(r.right - 84, r.top, 84, 26), Act::Toggle);
         if (adding_) {
+            float y = r.top + kHead;
+            add(rectWH(r.right - 84, r.top, 84, 26), Act::Toggle);
             const size_t n = options().size();
+            first_ = std::min(first_, n > kMaxPick ? n - kMaxPick : 0);
             for (size_t i = first_; i < std::min(n, first_ + kMaxPick); ++i, y += kPick) add(rectWH(r.left - 8, y, width(r) + 16, kPick), Act::Pick, (int)i);
             add(rectWH(r.left - 8, y, width(r) + 16, 28), Act::Custom);
-        } else
-            for (size_t i = first_; i < last(); ++i) {
-                if ((int)i == opened_) {
-                    add(rectWH(r.right - 46, y + 2, 23, 22), Act::Minus, (int)i);
-                    add(rectWH(r.right - 23, y + 2, 23, 22), Act::Plus, (int)i);
-                    add(rectWH(r.right - 196, y + 2, 144, 22), Act::All, (int)i);
-                    for (size_t k = 0; k < items_[i].st.size(); ++k) add(inflate(cell(r, y, k), 2.5f), Act::Cell, (int)i, (int)k);
-                }
-                add(rectWH(r.left - 8, y, width(r) + 16, kRow), Act::Open, (int)i);
-                y += rowHeight(i);
+        } else {
+            first_ = std::min(first_, items_.size() > fits(r) ? items_.size() - fits(r) : 0);
+            float y = r.top;
+            for (size_t i = first_; i < std::min(items_.size(), first_ + fits(r)); ++i, y += kRow) {
+                const Geo g = geo(r, y, items_[i]);
+                if (!passed(items_[i]))
+                    for (size_t k = 0; k < items_[i].st.size(); ++k) add(inflate(g.cells[k], g.gap / 2), Act::Cell, (int)i, (int)k, g.cells[k]);
+                add({r.left - 8, y, r.right + 8, y + kRow}, Act::Row, (int)i);
             }
+            add({r.left - 8, r.bottom - kFoot + 2, r.right + 8, r.bottom}, Act::Toggle);
+        }
         zones.resize(hits_.size());
         for (size_t i = 0; i < hits_.size(); ++i) {
-            zones[i].r = hits_[i].r;
-            zones[i].on = enabled(hits_[i]);
-            zones[i].click = [this, h = hits_[i]] { act(h); };
+            auto& z = zones[i];
+            z.r = hits_[i].r;
+            z.on = true;
+            z.click = hits_[i].act == Act::Row ? std::function<void()>{} : [this, h = hits_[i]] { act(h); };
+            z.menuRows = nullptr;
+            if (hits_[i].act == Act::Row || hits_[i].act == Act::Cell)
+                z.menuRows = [this, name = items_[hits_[i].i].name](std::vector<Menu::Row>& rows) { itemMenu(name, rows); };
         }
     }
 
     void drawPanel(Rect r, float a) override {
         auto& g = host.gfx();
-        int make = 0, give = 0, total = 0;
-        for (auto& i : items_) if (!passed(i)) { make += count(i, '0'); give += count(i, '0') + count(i, '1'); total += (int)i.st.size(); }
-        const std::wstring head = adding_ ? L"Какой предмет добавить?" : L"Лабы";
-        g.text(head, {r.left, r.top, r.right - 88, r.top + 26}, 14, fade(theme::text, a), Align::Left, theme::ui, 600);
-        if (!adding_ && total) {
-            const float w = g.textWidth(head, 14, theme::ui, 600);
-            g.text(!give ? L"всё сдано" : remains(make, give), {r.left + w + 10, r.top + 1, r.right - 88, r.top + 27}, 11, fade(!give ? theme::accent : theme::dim, a), Align::Left, theme::mono);
-        }
-        for (size_t n = 0; n < hits_.size() && n < zones.size(); ++n) drawHit(hits_[n], zones[n], a);
-        if (adding_) return;
-        if (items_.empty()) {
-            g.text(L"Добавь предмет и укажи, сколько лаб нужно.", rectWH(r.left, r.top + kHead, width(r), 20), 12, fade(theme::dim, a));
+        if (adding_) {
+            g.text(L"Какой предмет добавить?", {r.left, r.top, r.right - 88, r.top + 26}, 14, fade(theme::text, a), Align::Left, theme::ui, 600);
+            for (size_t n = 0; n < hits_.size() && n < zones.size(); ++n) drawHit(hits_[n], zones[n], a);
             return;
         }
-        float y = r.top + kHead;
-        for (size_t i = first_; i < last(); ++i) {
+        if (items_.empty())
+            g.text(L"Пока пусто: добавь предмет кнопкой внизу.", rectWH(r.left, r.top + 4, width(r), 22), 12, fade(theme::dim, a));
+        float y = r.top;
+        for (size_t i = first_; i < std::min(items_.size(), first_ + fits(r)); ++i, y += kRow) {
             const auto& it = items_[i];
-            const int m = count(it, '0'), s = m + count(it, '1');
-            const bool open = (int)i == opened_, all = open && hovered(Act::All, (int)i);   // под курсором надпись превращается в кнопку
-            const std::wstring st = all ? L"отметить всё сданным" : passed(it) ? L"автомат" : it.st.empty() ? (open ? L"сколько лаб? жми +" : L"сколько лаб?") : !s ? L"всё сдано" : remains(m, s);
-            const float w = g.textWidth(st, 10.5f, theme::mono), x = r.right - (open ? 54.f : 0.f);
-            g.text(st, {x - w, y, x + 2, y + kRow}, 10.5f, fade(all || (!it.st.empty() && !s && !passed(it)) ? theme::accent : theme::dim, a), Align::Left, theme::mono);
-            g.text(it.name, {r.left, y, x - w - 10, y + kRow}, 12.5f, fade(theme::text, a * (!open && (passed(it) || (!it.st.empty() && !s)) ? .6f : 1.f)), Align::Left, theme::ui, 500);
-            y += rowHeight(i);
+            const Geo ge = geo(r, y, it);
+            const bool done = passed(it) || (!it.st.empty() && it.st.find_first_not_of('2') == std::string::npos);
+            const float hov = rowHover((int)i);
+            g.fill({r.left - 8, y + 1, r.right + 8, y + kRow - 1}, 8, fade(ColorF(1, 1, 1, .045f), a * hov));
+            // Без клеток справа подпись: автомат или подсказка, сколько лаб.
+            const std::wstring side = passed(it) ? L"автомат" : it.st.empty() ? L"сколько лаб? правый клик" : L"";
+            float nameRight = ge.nameRight;
+            if (!side.empty()) {
+                nameRight = r.right - g.textWidth(side, 10.5f, theme::mono) - 12;
+                g.text(side, {nameRight, y, r.right, y + kRow}, 10.5f, fade(passed(it) ? theme::accent : theme::faint, a * (passed(it) ? .8f : 1.f)), Align::Right, theme::mono);
+            }
+            g.text(it.name, {r.left, y, nameRight, y + kRow}, 12.5f, fade(theme::text, a * (done ? .45f : 1.f)), Align::Left, theme::ui, 500);
         }
-        drawScroll(g, {r.left, r.top + kHead + 4, r.right, r.bottom - 4}, first_, last() - first_, items_.size(), a);
+        for (size_t n = 0; n < hits_.size() && n < zones.size(); ++n) drawHit(hits_[n], zones[n], a);
+        drawScroll(g, {r.left, r.top + 4, r.right, r.bottom - kFoot - 4}, first_, fits(r), items_.size(), a);
     }
 
     bool wheel(int d) override {
-        const size_t n = adding_ ? options().size() : items_.size(), vis = adding_ ? kMaxPick : fits();
+        const size_t n = adding_ ? options().size() : items_.size(), vis = adding_ ? kMaxPick : fits(last_);
         if (n <= vis) return false;
         if (d < 0 && first_ + vis < n) ++first_;
         if (d > 0 && first_ > 0) --first_;
@@ -93,67 +108,96 @@ public:
 
 private:
     struct Item { std::wstring name; std::string st; };          // st: по символу на лабу: 0 нет, 1 сделана, 2 сдана
-    enum class Act { Toggle, Pick, Custom, Minus, Plus, All, Cell, Open };
-    struct Hit { Rect r; Act act; int i = 0, k = 0; };
-    static constexpr float kHead = 30, kRow = 26, kPick = 27, kCell = 17, kStep = 22;
-    static constexpr size_t kPerLine = 16, kMaxPick = 7, kMaxLabs = 32;
+    enum class Act { Toggle, Pick, Custom, Cell, Row };
+    struct Hit { Rect r; Act act; int i = 0, k = 0; Rect cell{}; };   // cell - сама клетка, r шире на промежуток
+    struct Geo { std::vector<Rect> cells; float nameRight = 0, gap = 5; };
+    static constexpr float kHead = 30, kRow = 34, kPick = 27, kFoot = 28, kCell = 18, kGap = 5, kName = 110;
+    static constexpr size_t kMaxPick = 7, kMaxLabs = 32, kPerLine = 16;
 
     std::shared_ptr<Schedule> sched_;
     std::vector<Item> items_;
     std::vector<Hit> hits_;      // что под какой зоной, порядок тот же, что в zones
     bool adding_ = false;
     size_t first_ = 0;           // прокрутка
-    int opened_ = -1;            // предмет, у которого раскрыты клетки
+    Rect last_{};
 
-    void add(Rect r, Act a, int i = 0, int k = 0) { hits_.push_back({r, a, i, k}); }
-    size_t fits() const {        // сколько предметов влезает под парами: остров не растёт, остальное - колесом
-        const float cells = opened_ >= 0 && opened_ < (int)items_.size() ? rowHeight(opened_) - kRow : 0;
-        const int n = (int)((host.room(const_cast<LabsBlock*>(this)) - kHead - cells) / kRow);
-        return std::min(items_.size(), (size_t)std::max(n, 2));
+    bool shown() const { return host.cfg().study == L"labs"; }
+    void add(Rect r, Act a, int i = 0, int k = 0, Rect cell = {}) { hits_.push_back({r, a, i, k, cell}); }
+    size_t fits(Rect r) {
+        last_ = r;
+        return (size_t)std::max(1.f, (height(r) - kFoot) / kRow);
     }
-    size_t from() const { return std::min(first_, items_.size() - fits()); }
-    size_t last() const { return from() + fits(); }
-    float rowHeight(size_t i) const {
-        const size_t n = items_[i].st.size();
-        return (int)i != opened_ || !n ? kRow : kRow + 4 + ((n + kPerLine - 1) / kPerLine) * kStep;
+    // Клетки справа: до 8 лаб - полного размера, больше - мельче; больше 16 - в две строки. Названию остаётся не меньше kName.
+    Geo geo(Rect r, float y, const Item& it) const {
+        Geo g;
+        const size_t n = it.st.size();
+        if (!n || passed(it)) { g.nameRight = r.right - 8; return g; }
+        const size_t lines = n > kPerLine ? 2 : 1, per = (n + lines - 1) / lines;
+        float c = std::min(kCell, (kRow - 8 - (lines - 1) * 3.f) / lines);
+        g.gap = kGap;
+        const float room = width(r) - kName - 10;
+        if (per * c + (per - 1) * g.gap > room) { c = room / (per + (per - 1) * .3f); g.gap = c * .3f; }
+        const float w = per * c + (per - 1) * g.gap, x0 = r.right - w, top = y + (kRow - (lines * c + (lines - 1) * 3.f)) / 2;
+        for (size_t k = 0; k < n; ++k) g.cells.push_back(rectWH(x0 + (k % per) * (c + g.gap), top + (k / per) * (c + 3), c, c));
+        g.nameRight = x0 - 10;
+        return g;
     }
-    void sortItems() {           // видно мало строк, поэтому полностью сданное и автоматы уходят вниз; не под курсором, а когда вкладку закрыли
+    void sortItems() {
         std::stable_partition(items_.begin(), items_.end(), [this](auto& i) { return !passed(i) && (i.st.empty() || i.st.find_first_not_of('2') != std::string::npos); });
     }
     bool passed(const Item& i) const { return sched_->passed(i.name, today()); }
-    void reveal(int i) {         // раскрытый предмет не должен остаться за краем списка
-        opened_ = i;
-        if (i < 0) return;
-        if ((size_t)i < first_) first_ = i;
-        if (const size_t n = fits(); (size_t)i >= first_ + n) first_ = i + 1 - n;
-    }
-    static Rect cell(Rect r, float y, size_t k) { return rectWH(r.left + (k % kPerLine) * kStep, y + kRow + 2 + (k / kPerLine) * kStep, kCell, kCell); }
     static int count(const Item& i, char c) { return (int)std::count(i.st.begin(), i.st.end(), c); }
-    static std::wstring remains(int make, int give) {
-        return (make ? L"сделать " + std::to_wstring(make) + L" · " : L"") + L"сдать " + std::to_wstring(give);
-    }
     bool known(const std::wstring& n) const { return std::any_of(items_.begin(), items_.end(), [&](auto& i) { return i.name == n; }); }
+    Item* find(const std::wstring& n) { for (auto& i : items_) if (i.name == n) return &i; return nullptr; }
     std::vector<std::wstring> options() const {   // предметы с лабораторными из расписания, которых ещё нет в списке
         auto v = sched_->labSubjects();
         std::erase_if(v, [&](auto& n) { return known(n); });
         return v;
     }
-    // Убавить можно только пустую клетку в конце, чтобы случайно не стереть отметку. Предмет без клеток удаляется.
-    bool enabled(const Hit& h) const {
-        if (h.act == Act::Minus) { auto& s = items_[h.i].st; return s.empty() || s.back() == '0'; }
-        if (h.act == Act::All) return items_[h.i].st.find_first_not_of('2') != std::string::npos;
-        if (h.act == Act::Plus) return items_[h.i].st.size() < kMaxLabs;
-        return true;
+    float rowHover(int i) const {
+        float h = 0;
+        for (size_t n = 0; n < hits_.size() && n < zones.size(); ++n) if (hits_[n].i == i && (hits_[n].act == Act::Row || hits_[n].act == Act::Cell)) h = std::max(h, zones[n].hover);
+        return h;
     }
+
+    // Правый клик по предмету: сколько лаб, всё сдано, удалить.
+    void itemMenu(const std::wstring& name, std::vector<Menu::Row>& rows) {
+        Item* it = find(name);
+        if (!it) return;
+        Menu::Row n{L"Сколько лаб"};
+        const size_t cur = it->st.size();
+        for (size_t k = 1; k <= std::max<size_t>(16, cur); ++k)
+            n.picks.push_back({std::to_wstring(k), k == cur, [this, name, k] { setCount(name, k); }});
+        n.side = cur ? std::to_wstring(cur) : L"не указано";
+        rows.push_back(n);
+        if (cur && it->st.find_first_not_of('2') != std::string::npos) {
+            Menu::Row all{L"Отметить всё сданным"};
+            all.action = true;
+            all.act = [this, name] { if (Item* i = find(name)) { i->st.assign(i->st.size(), '2'); changed(); } };
+            rows.push_back(all);
+        }
+        Menu::Row del{L"Убрать предмет из лаб"};
+        del.action = true;
+        del.act = [this, name] { std::erase_if(items_, [&](auto& i) { return i.name == name; }); changed(); };
+        rows.push_back(del);
+    }
+    // Меньше лаб: отрезаем только пустые клетки с конца, чтобы не стереть отметки.
+    void setCount(const std::wstring& name, size_t k) {
+        Item* i = find(name);
+        if (!i) return;
+        k = std::min(k, kMaxLabs);
+        while (i->st.size() < k) i->st += '0';
+        while (i->st.size() > k && i->st.back() == '0') i->st.pop_back();
+        changed();
+    }
+    void changed() { save(); host.relayout(); }
     void addItem(std::wstring n) {
         std::erase_if(n, [](wchar_t c) { return c < 32; });
         if (n.empty() || known(n)) return;
-        items_.push_back({n, ""});
+        items_.insert(items_.begin(), {n, ""});    // сверху, чтобы сразу видеть
         adding_ = false;
         first_ = 0;
-        reveal((int)items_.size() - 1);      // сразу видно, где указать количество
-        save();
-        host.relayout();
+        changed();
     }
     void act(const Hit& h) {
         switch (h.act) {
@@ -162,34 +206,26 @@ private:
             if (!adding_) host.cancelInput(this);
             first_ = 0;
             if (adding_) { sched_->want(today()); sched_->want(today() + 7); }  // две недели, чтобы увидеть обе половины сетки
-            break;
+            host.relayout();
+            return;
         case Act::Pick: { const auto o = options(); if (h.i < (int)o.size()) addItem(o[h.i]); return; }
         case Act::Custom: host.input(this, L"название и Enter", [this](const std::wstring& s) { addItem(s); return true; }); return;
-        case Act::Minus:
-            if (!items_[h.i].st.empty()) items_[h.i].st.pop_back();
-            else { items_.erase(items_.begin() + h.i); opened_ = -1; }
-            break;
-        case Act::Plus: items_[h.i].st += '0'; break;
-        case Act::Open: reveal(opened_ == h.i ? -1 : h.i); host.relayout(); return;
-        case Act::All: items_[h.i].st.assign(items_[h.i].st.size(), '2'); break;
-        case Act::Cell: { char& c = items_[h.i].st[h.k]; c = c == '2' ? '0' : c + 1; break; }
+        case Act::Cell: { char& c = items_[h.i].st[h.k]; c = c == '2' ? '0' : c + 1; changed(); return; }
+        case Act::Row: return;
         }
-        if (h.act != Act::Toggle) save();
-        host.relayout();
     }
 
-    bool hovered(Act a, int i) const {
-        for (size_t n = 0; n < hits_.size() && n < zones.size(); ++n)
-            if (hits_[n].act == a && hits_[n].i == i) return zones[n].on && zones[n].over;
-        return false;
-    }
     void drawHit(const Hit& h, const Zone& z, float a) {
         auto& g = host.gfx();
-        const float cx = (h.r.left + h.r.right) / 2, cy = (h.r.top + h.r.bottom) / 2;
         const Rect t{h.r.left + 8, h.r.top, h.r.right - 8, h.r.bottom};
         switch (h.act) {
         case Act::Toggle:
-            g.text(adding_ ? L"отмена" : L"+ предмет", h.r, 11, fade(adding_ ? theme::dim : theme::accent, a * (.8f + .2f * z.hover)), Align::Right, theme::mono);
+            if (adding_) g.text(L"отмена", h.r, 11, fade(theme::dim, a * (.8f + .2f * z.hover)), Align::Right, theme::mono);
+            else {
+                g.fill(h.r, 8, fade(ColorF(1, 1, 1, .05f), a * z.hover));
+                g.icon(Icon::Plus, h.r.left + 16, (h.r.top + h.r.bottom) / 2, 14, fade(theme::accent, a * (.75f + .25f * z.hover)));
+                g.text(L"предмет", {h.r.left + 28, h.r.top, h.r.right, h.r.bottom}, 11, fade(theme::accent, a * (.75f + .25f * z.hover)), Align::Left, theme::mono);
+            }
             break;
         case Act::Pick: {
             const auto o = options();
@@ -202,33 +238,30 @@ private:
             if (host.typing(this)) host.drawInput(t, 12.5f, a);
             else g.text(L"свой предмет…", t, 12.5f, fade(theme::dim, a));
             break;
-        case Act::Minus: case Act::Plus: {
-            const bool del = h.act == Act::Minus && items_[h.i].st.empty();
-            g.circle(cx, cy, 10, fade(ColorF(1, 1, 1, .1f), a * z.hover));
-            g.icon(h.act == Act::Plus ? Icon::Plus : del ? Icon::Cross : Icon::Minus, cx, cy, 15, fade(theme::text, a * (z.on ? .6f + .4f * z.hover : .18f)));
-            break;
-        }
-        case Act::Open: g.fill(h.r, 8, fade(ColorF(1, 1, 1, .07f), a * z.hover)); break;
-        case Act::Cell: drawCell(inflate(h.r, -2.5f + z.hover - 1.5f * z.press), items_[h.i].st[h.k], z.hover, a); break;
+        case Act::Cell: drawCell(h.cell, items_[h.i].st[h.k], z.hover, z.press, a); break;
+        case Act::Row: break;
         }
     }
-    void drawCell(Rect r, char st, float hover, float a) {
+    void drawCell(Rect r, char st, float hover, float press, float a) {
         auto& g = host.gfx();
+        r = inflate(r, hover * .6f - press * 1.2f);
+        const float rad = std::min(5.f, width(r) * .3f);
         if (st == '2') {
-            g.fill(r, 5, fade(theme::accent, a));
-            g.icon(Icon::Check, (r.left + r.right) / 2, (r.top + r.bottom) / 2, 15, fade(ColorF(0x07110b), a));
+            g.fill(r, rad, fade(theme::accent, a));
+            if (width(r) >= 13) g.icon(Icon::Check, (r.left + r.right) / 2, (r.top + r.bottom) / 2, width(r) * .8f, fade(ColorF(0x07110b), a));
         } else if (st == '1') {
-            g.fill(r, 5, fade(theme::accent, a * .22f));
-            g.stroke(inflate(r, -.6f), 4.4f, fade(theme::accent, a * .9f), 1.2f);
+            g.fill(r, rad, fade(theme::accent, a * .22f));
+            g.stroke(inflate(r, -.6f), rad - .6f, fade(theme::accent, a * .9f), 1.2f);
         } else {
-            g.fill(r, 5, fade(ColorF(1, 1, 1, .05f + .06f * hover), a));
-            g.stroke(inflate(r, -.5f), 4.5f, fade(ColorF(1, 1, 1, .18f), a));
+            g.fill(r, rad, fade(ColorF(1, 1, 1, .05f + .06f * hover), a));
+            g.stroke(inflate(r, -.5f), rad - .5f, fade(ColorF(1, 1, 1, .2f), a));
         }
     }
 
     void load() {
         std::ifstream f(dataFile(L"labs.txt"), std::ios::binary);
         for (std::string line; std::getline(f, line);) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
             const size_t t = line.find('\t');
             if (t == std::string::npos) continue;
             Item i{wide(line.substr(0, t)), ""};

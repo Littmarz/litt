@@ -134,7 +134,8 @@ void Settings::load() {
     chipAll = num(L"chipAll", 1) != 0;
     devices = num(L"devices", 1) != 0;
     popups = num(L"popups", 1) != 0;
-    apps = num(L"apps", 1) != 0;          // новые установки пишут apps=0, у старых строки нет - приложения остаются
+    apps = num(L"apps", 1) != 0;
+    study = str(L"island", L"study", L"pairs") == L"labs" ? L"labs" : L"pairs";          // новые установки пишут apps=0, у старых строки нет - приложения остаются
     overVideo = num(L"overVideo", 1) != 0;
     blocks = split(order, L',');
     tabs = split(str(L"island", L"tabs", L"player,study,pocket"), L',');
@@ -155,6 +156,7 @@ void Settings::save() {
     put(L"devices", devices ? L"1" : L"0");
     put(L"popups", popups ? L"1" : L"0");
     put(L"apps", apps ? L"1" : L"0");
+    put(L"study", study);
     put(L"overVideo", overVideo ? L"1" : L"0");
     onlyYandex = players == L"yandex";
     put(L"onlyYandex", onlyYandex ? L"1" : L"0");

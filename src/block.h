@@ -41,6 +41,21 @@ struct Host {
 };
 
 // Область, реагирующая на мышь. hover и press (0..1) анимируются сами.
+// Строки всплывающего меню (само меню - menu.h).
+struct Menu {
+    struct Pick { std::wstring text; bool on = false; std::function<void()> act; };
+    struct Row {
+        std::wstring title;
+        bool on = false;
+        std::function<void()> act;   // переключатель или действие
+        std::vector<Pick> picks;     // если не пусто - варианты во всплывающем подменю
+        std::wstring side;           // что выбрано сейчас, рядом со стрелкой
+        bool action = false;         // просто нажать, без переключателя
+    };
+    std::vector<Row> rows;
+    std::vector<Pick> foot;
+};
+
 struct Zone {
     Rect r{};
     bool on = true;
@@ -50,6 +65,7 @@ struct Zone {
     bool over = false, down = false;
     std::wstring menu;                      // своя строка в меню по правому клику
     std::function<void()> menuClick;
+    std::function<void(std::vector<Menu::Row>&)> menuRows;   // или сразу несколько строк, с подменю
 };
 
 struct Block {

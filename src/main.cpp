@@ -90,8 +90,9 @@ public:
         bool first = true;
         for (auto& b : blocks_) {
             if (!*b->page() || !visible(*b)) continue;
-            if (b->section() && !first) h -= kSplit;
             const float own = b.get() == me ? 0.f : b->panelHeight();
+            if (b.get() != me && own <= 0) continue;   // спрятанный блок места не занимает
+            if (b->section() && !first) h -= kSplit;
             if (own > 0) h -= own + kGap;
             first = false;
         }
@@ -726,8 +727,9 @@ private:
     // ---------- меню ----------
     void openMenu(const Zone* on, bool tray) {
         if (popup_.shown()) { popup_.close(); return; }
-        Menu::Row extra;                     // строка того, по чему кликнули: «Убрать из приложений»
-        if (on && on->menuClick) { extra.title = on->menu; extra.action = true; extra.act = on->menuClick; }
+        std::vector<Menu::Row> extra;        // строки того, по чему кликнули: «Убрать из приложений», настройки предмета в лабах
+        if (on && on->menuClick) { Menu::Row r; r.title = on->menu; r.action = true; r.act = on->menuClick; extra.push_back(r); }
+        if (on && on->menuRows) on->menuRows(extra);
         KillTimer(view_, T_OPEN);
         POINT p; GetCursorPos(&p);
         float size = scale_;
@@ -764,9 +766,9 @@ private:
         }, (LPARAM)&v);
         return v;
     }
-    void fillMenu(Menu& m, const Menu::Row& extra) {
+    void fillMenu(Menu& m, const std::vector<Menu::Row>& extra) {
         m.rows.clear();
-        if (extra.act) m.rows.push_back(extra);
+        for (auto& x : extra) m.rows.push_back(x);
         flip(m, L"Раскрывать при наведении", cfg_.hover, Redo::Nothing);
         flip(m, L"Время, пара и трек вместе", cfg_.chipAll, Redo::Blocks);
         flip(m, L"Заряд устройств", cfg_.devices, Redo::Blocks);
