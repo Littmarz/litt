@@ -51,6 +51,7 @@ public:
         zones[kCover].on = has;
         zones[kTitle].r = lyrics_ ? Rect{r.left, r.top, r.right, r.top + 88} : Rect{r.left + 94, r.top + 4, r.right, r.top + 45};
         zones[kTitle].on = has;
+        zones[kToggle].on = true;      // текст песни выключал кнопку - при возврате к плееру она снова работает
         if (lyrics_ && has) zones[kPrev].on = zones[kNext].on = zones[kToggle].on = zones[kCover].on = false;
     }
     void drawPanel(Rect r, float a) override {
