@@ -1,6 +1,8 @@
 // Часы, дата и заряд. В свёрнутом виде: время по центру, рядом заряд, если заряжается или садится.
 #include "../block.h"
 
+float drawGadgets(Rect r, float a);   // gadgets.cpp: заряд устройств справа налево, возвращает ширину
+
 class ClockBlock : public Block {
 public:
     using Block::Block;
@@ -27,7 +29,10 @@ public:
         GetDateFormatEx(L"ru-RU", 0, &t, L"ddd, d MMMM", d, 64, nullptr);
         g.text(d, r, 11, fade(theme::dim, a), Align::Left, theme::mono);
         g.text(clock(), r, 13, fade(theme::text, a), Align::Center, theme::mono, 600);
-        if (has_) battery(r, a, Align::Right);
+        float right = r.right;
+        if (has_) right -= battery(r, a, Align::Right) + 12;
+        const float mid = (r.left + r.right) / 2 + g.textWidth(clock(), 13, theme::mono, 600) / 2 + 10;
+        drawGadgets({mid, r.top, right, r.bottom}, a);   // заряд наушников и мыши
     }
     UINT tick(bool) override {
         SYSTEMTIME t; GetLocalTime(&t);
@@ -64,7 +69,7 @@ private:
             });
         }
     }
-    void battery(Rect r, float a, Align al) {
+    float battery(Rect r, float a, Align al) {
         auto& g = host.gfx();
         const auto txt = std::to_wstring(pct_) + L"%";
         const ColorF c = fade(ac_ ? theme::accent : pct_ <= 20 ? theme::warn : theme::dim, a);
@@ -72,6 +77,7 @@ private:
         const float x = al == Align::Right ? r.right - w : (r.left + r.right - w) / 2, cy = (r.top + r.bottom) / 2;
         if (ac_) g.icon(Icon::Bolt, x + 5, cy, 12, c);
         g.text(txt, {x + w - tw - 1, r.top, x + w + 3, r.bottom}, 11, c, Align::Left, theme::mono);
+        return w;
     }
 };
 REGISTER_BLOCK(clock, ClockBlock)

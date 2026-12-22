@@ -131,23 +131,27 @@ public:
     void stop() override {
         if (!wnd_) return;
         DestroyWindow(wnd_);
+        list_.clear();
         wnd_ = nullptr;
     }
     UINT tick(bool) override { return host.cfg().devices ? 180000 : 0; }
     void onTick() override { read(); }
 
-    float panelHeight() override { return list_.size() * kRow; }
-    void drawPanel(Rect r, float a) override {
+    // В раскрытом виде заряд стоит в верхней строке рядом с зарядом ноутбука, его рисует часовой блок через drawGadgets.
+    float badges(Rect r, float a) {
         auto& g = host.gfx();
-        for (size_t i = 0; i < list_.size(); ++i) {
-            const auto& d = list_[i];
-            const Rect row = rectWH(r.left, r.top + i * kRow, width(r), kRow);
-            const bool low = d.pct <= kLow;
-            const float cy = (row.top + row.bottom) / 2;
-            g.icon(d.audio ? Icon::Headphones : Icon::Device, row.left + 7, cy, 14, fade(theme::dim, a));
-            g.text(d.name, {row.left + 20, row.top, row.right - 48, row.bottom}, 11, fade(theme::dim, a), Align::Left, theme::mono);
-            g.text(std::to_wstring(d.pct) + L"%", row, 11, fade(low ? theme::warn : theme::dim, a), Align::Right, theme::mono);
+        float x = r.right;
+        const float cy = (r.top + r.bottom) / 2;
+        for (auto it = list_.rbegin(); it != list_.rend(); ++it) {
+            const auto t = std::to_wstring(it->pct) + L"%";
+            const bool low = it->pct <= kLow;
+            const float tw = g.textWidth(t, 11, theme::mono);
+            if (x - tw - 16 < r.left) break;              // не налезать на часы
+            g.text(t, {x - tw - 1, r.top, x + 3, r.bottom}, 11, fade(low ? theme::warn : theme::dim, a), Align::Left, theme::mono);
+            g.icon(it->audio ? Icon::Headphones : Icon::Device, x - tw - 9, cy, 13, fade(low ? theme::warn : theme::dim, a * (low ? 1 : .8f)));
+            x -= tw + 26;
         }
+        return r.right - x;
     }
     float chipWidth(Side s) override {
         if (s != Side::Right || list_.empty()) return 0;
@@ -170,9 +174,10 @@ public:
     }
 
 private:
-    static constexpr float kRow = 20;
     static constexpr int kLow = 20;
+public:
     static inline GadgetsBlock* me = nullptr;
+private:
     HWND wnd_{};
     std::vector<Gadget> list_;
     bool busy_ = false;
@@ -207,4 +212,5 @@ private:
         }, &host, nullptr)) busy_ = false;
     }
 };
+float drawGadgets(Rect r, float a) { return GadgetsBlock::me ? GadgetsBlock::me->badges(r, a) : 0; }
 REGISTER_BLOCK(gadgets, GadgetsBlock)
