@@ -86,7 +86,7 @@ void Settings::load() {
     if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES)
         writeUtf16(path,
             L"; Настройки Litt. После правки: значок в трее -> Перечитать настройки.\r\n"
-            L"[island]\r\nhover=1\r\nbars=1\r\nhideFullscreen=1\r\noverVideo=1\r\nclips=1\r\nplayers=music\r\nscale=100\r\n"
+            L"[island]\r\nhover=1\r\nbars=1\r\nhideFullscreen=1\r\noverVideo=1\r\nclips=1\r\nplayers=music\r\napps=0\r\nscale=100\r\n"
             L"; 1 - рисовать видеокартой: больше памяти, выгоды обычно нет\r\ngpu=0\r\n"
             L"; отступ от верхнего края и сдвиг от центра (минус - влево)\r\ntop=6\r\noffset=0\r\n"
             L"; пусто - основной монитор, иначе имя вида \\\\.\\DISPLAY1\r\nmonitor=\r\n"
@@ -134,7 +134,7 @@ void Settings::load() {
     chipAll = num(L"chipAll", 1) != 0;
     devices = num(L"devices", 1) != 0;
     popups = num(L"popups", 1) != 0;
-    lyrics = num(L"lyrics", 0) != 0;
+    apps = num(L"apps", 1) != 0;          // новые установки пишут apps=0, у старых строки нет - приложения остаются
     overVideo = num(L"overVideo", 1) != 0;
     blocks = split(order, L',');
     tabs = split(str(L"island", L"tabs", L"player,study,pocket"), L',');
@@ -154,7 +154,7 @@ void Settings::save() {
     put(L"chipAll", chipAll ? L"1" : L"0");
     put(L"devices", devices ? L"1" : L"0");
     put(L"popups", popups ? L"1" : L"0");
-    put(L"lyrics", lyrics ? L"1" : L"0");
+    put(L"apps", apps ? L"1" : L"0");
     put(L"overVideo", overVideo ? L"1" : L"0");
     onlyYandex = players == L"yandex";
     put(L"onlyYandex", onlyYandex ? L"1" : L"0");

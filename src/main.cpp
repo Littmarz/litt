@@ -544,7 +544,8 @@ private:
         for (size_t i = cfg_.blocks.size(); i-- > 0;)  // одно имя - один блок
             if (std::find(cfg_.blocks.begin(), cfg_.blocks.begin() + i, cfg_.blocks[i]) != cfg_.blocks.begin() + i) cfg_.blocks.erase(cfg_.blocks.begin() + i);
         for (auto& n : cfg_.blocks)
-            if (auto it = blockRegistry().find(n); it != blockRegistry().end()) blocks_.push_back(it->second(*this));
+            if (n == L"launcher" && !cfg_.apps) continue;   // приложения выключены в меню
+            else if (auto it = blockRegistry().find(n); it != blockRegistry().end()) blocks_.push_back(it->second(*this));
         std::erase_if(blocks_, [&](auto& b) { return tabOff(b->page()); });
         std::stable_partition(blocks_.begin(), blocks_.end(), [](auto& b) { return b->first(); });
         pages_.clear();
@@ -770,8 +771,8 @@ private:
         flip(m, L"Время, пара и трек вместе", cfg_.chipAll, Redo::Blocks);
         flip(m, L"Заряд устройств", cfg_.devices, Redo::Blocks);
         flip(m, L"Всплывашки", cfg_.popups, Redo::Nothing);
+        flip(m, L"Приложения", cfg_.apps, Redo::Blocks);
         flip(m, L"Живой эквалайзер", cfg_.bars, Redo::Nothing);
-        flip(m, L"Текст песни", cfg_.lyrics, Redo::Blocks);
         flip(m, L"Помнить скопированное", cfg_.clips, Redo::Blocks);
         flip(m, L"Прятаться в полном экране", cfg_.hideFullscreen, Redo::Full);
         flip(m, L"Оставаться поверх видео", cfg_.overVideo, Redo::Full);

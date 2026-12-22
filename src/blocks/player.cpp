@@ -7,7 +7,7 @@
 class PlayerBlock : public Block {
 public:
     explicit PlayerBlock(Host& h) : Block(h), media_([this](const MediaState& s) { host.post([this, s] { onMedia(s); }); }) {
-        zones.resize(5);
+        zones.resize(6);
         zones[kPrev].click = [this] { dir_ = -1; media_.prev(); };
         zones[kToggle].click = [this] { if (m_.has) media_.toggle(); else openYandex(); };
         zones[kNext].click = [this] { dir_ = 1; media_.next(); };
@@ -17,6 +17,8 @@ public:
             host.animate();
         };
         zones[kCover].click = [this] { if (!m_.has || m_.yandex()) openYandex(); };
+        // Клик по названию - текст песни вместо обложки и кнопок, ещё клик - обратно.
+        zones[kTitle].click = [this] { lyrics_ = !lyrics_; if (lyrics_) wantWords(); shown_ = -2; host.relayout(); };
     }
 
     void start() override {
@@ -34,7 +36,7 @@ public:
     void releaseGfx() override { cur_.drop(); old_.drop(); }
 
     // ---- раскрытый вид ----
-    float panelHeight() override { return m_.has ? 122.f + (words() ? 24.f : 0.f) : 50.f; }
+    float panelHeight() override { return m_.has ? 122.f : 50.f; }   // текст песни встаёт на место обложки, высота та же
     void layout(Rect r) override {
         const bool has = m_.has;
         zones[kCover].r = has ? rectWH(r.left, r.top + 4, 80, 80) : Rect{};
@@ -47,6 +49,9 @@ public:
         zones[kNext].on = has && m_.canNext;
         zones[kSeek].on = has && m_.canSeek && m_.end > 0;
         zones[kCover].on = has;
+        zones[kTitle].r = lyrics_ ? Rect{r.left, r.top, r.right, r.top + 88} : Rect{r.left + 94, r.top + 4, r.right, r.top + 45};
+        zones[kTitle].on = has;
+        if (lyrics_ && has) zones[kPrev].on = zones[kNext].on = zones[kToggle].on = zones[kCover].on = false;
     }
     void drawPanel(Rect r, float a) override {
         auto& g = host.gfx();
@@ -63,8 +68,13 @@ public:
         g.glow(old_.glowBmp(g), gr, a * .42f * (1 - t));
         g.glow(cur_.glowBmp(g), gr, a * .42f * t * smooth(cur_.fade));
 
+        if (lyrics_) drawLyrics(r, a);
+        else {
         drawTrack(old_, r, a * clamp01(1 - t * 2.2f), -dir_ * 22 * t, 1 - .12f * t);
         drawTrack(cur_, r, a * clamp01(t * 1.6f - .6f), dir_ * 22 * (1 - t), .88f + .12f * t);
+        // Название кликается: рядом с исполнителем подпись «текст», ярче под мышью.
+        const float hv = zones[kTitle].hover;
+        g.text(L"текст ›", {r.left + 94, r.top + 26, r.right, r.top + 45}, 10, fade(hv > .01f ? theme::accent : theme::faint, a * (.7f + .3f * hv) * t), Align::Right, theme::mono);
 
         for (int i : {kPrev, kNext}) {
             auto& z = zones[i];
@@ -84,6 +94,7 @@ public:
             }
         }
         g.text(source(), {eqRect_.right + 8, nx.top, r.right, nx.bottom}, 10, fade(theme::faint, a), Align::Right, theme::mono);
+        }
 
         const double pos = seek_ >= 0 ? seek_ * m_.end : m_.now();
         const Rect z = zones[kSeek].r;
@@ -97,13 +108,6 @@ public:
         }
         g.text(timeText(pos), {r.left, z.top, z.left - 6, z.bottom}, 10.5f, fade(theme::dim, a), Align::Left, theme::mono);
         if (m_.end > 0) g.text(timeText(m_.end), {z.right + 2, z.top, r.right, z.bottom}, 10.5f, fade(theme::dim, a), Align::Right, theme::mono);
-        if (words()) {                // строка песни, которая звучит сейчас
-            lyricRect_ = {r.left, z.bottom + 2, r.right, z.bottom + 24};
-            const int i = words_->at(pos);
-            const std::wstring now = i >= 0 ? words_->lines[i].second : L"", soon = i + 1 < (int)words_->lines.size() ? words_->lines[i + 1].second : L"";
-            if (!now.empty()) g.text(now, lyricRect_, 12.5f, fade(theme::text, a * .95f), Align::Center, theme::ui, 500);
-            else g.text(i < 0 && !soon.empty() ? L"♪  " + soon : L"♪", lyricRect_, 11.5f, fade(theme::faint, a), Align::Center);
-        }
     }
 
     // ---- свёрнутый вид ----
@@ -138,6 +142,15 @@ public:
         if (!m_.has) return 0;
         if (open) {
             if (!m_.playing) return 0;
+            if (lyrics_ && words()) {     // кадры ровно к смене строки и плотно только на время её анимации
+                if (GetTickCount64() - swapAt_ < kSwap + 20) return 16;
+                const double p = m_.now();
+                const int i = words_->at(p);
+                if (i + 1 < (int)words_->lines.size()) {
+                    const double ms = (words_->lines[i + 1].first - .15 - p) * 1000 / m_.rate + 5;
+                    return (UINT)std::clamp(ms, 16.0, host.cfg().bars && !host.quiet() ? 70.0 : 1000.0);
+                }
+            }
             if (host.cfg().bars && !host.quiet()) return 70;
             const double p = m_.now();  // ровно к смене секунды на счётчике
             return (UINT)((1 - (p - std::floor(p))) * 1000 / m_.rate) + 10;
@@ -152,7 +165,7 @@ public:
             const Rect z = zones[kSeek].r;
             if (host.cfg().bars && !host.quiet()) { levels(); host.invalidate(eqRect_); }
             host.invalidate({z.left - 42, z.top, z.right + 42, z.bottom});
-            if (words()) host.invalidate(lyricRect_);
+            if (lyrics_) host.invalidate(lyricRect_);   // перерисовывается только полоса текста, не весь плеер
             return;
         }
         if (!host.onChip(this)) return;
@@ -176,7 +189,7 @@ public:
     }
 
 private:
-    enum { kPrev, kToggle, kNext, kSeek, kCover };
+    enum { kPrev, kToggle, kNext, kSeek, kCover, kTitle };
     static constexpr ULONGLONG kHideAfter = 60000;  // через минуту паузы остаются только часы
 
     struct Track {
@@ -196,6 +209,10 @@ private:
     std::shared_ptr<Lyrics> words_;
     Swap titleSwap_;
     std::wstring wordsFor_;     // для какого трека искали
+    bool lyrics_ = false, loading_ = false;   // открыт текст песни; ждём ответ LRCLIB
+    int shown_ = -2, from_ = -2;
+    ULONGLONG swapAt_ = 0;
+    static constexpr ULONGLONG kSwap = 280;
     std::shared_ptr<int> alive_ = std::make_shared<int>(0);   // ответ сети может прийти, когда блока уже нет
     int dir_ = 1;
     unsigned seed_ = 7;
@@ -230,6 +247,7 @@ private:
             old_ = std::move(cur_);
             cur_ = {};
             cur_.title = s.title; cur_.artist = s.artist;
+            shown_ = -2;                 // у нового трека текст начинается сразу, без анимации
             trans_ = had && !quiet_ ? 0.f : 1.f;
         }
         if (s.art != cur_.art) {
@@ -237,8 +255,8 @@ private:
             if (!changed || s.art != old_.art) { cur_.art = s.art; cur_.drop(); cur_.fade = 0; }
             else { cur_.art = s.art; cur_.fade = 1; }
         }
-        if (host.cfg().lyrics && s.has) wantWords();
-        else if (words_) { words_ = nullptr; wordsFor_.clear(); }
+        if (!s.has) lyrics_ = false;
+        if (lyrics_) wantWords();       // LRCLIB спрашиваем, только пока текст открыт
         chipWas_ = chipVisible();
         host.relayout();
         if (changed && s.has && s.playing && !quiet_ && !host.isOpen()) trackToast();
@@ -246,21 +264,73 @@ private:
     }
 
     // Текст ищем один раз на трек. Если длительность ещё неизвестна, ждём её: по ней отсекаются чужие песни.
-    bool words() const { return words_ && words_->synced() && host.cfg().lyrics && m_.has && wordsFor_ == m_.title + L"\t" + m_.artist; }
+    bool words() const { return words_ && words_->synced() && m_.has && wordsFor_ == m_.title + L"\t" + m_.artist; }
     void wantWords() {
         const std::wstring key = m_.title + L"\t" + m_.artist;
         if (key == wordsFor_ || m_.title.empty() || m_.end <= 0) return;
         wordsFor_ = key;
         words_ = nullptr;
+        loading_ = true;
         std::weak_ptr<int> alive = alive_;
         Host* h = &host;
         findLyrics(m_.title, m_.artist, m_.end, [this, key, alive, h](std::shared_ptr<Lyrics> l) {
             h->post([this, key, l, alive] {
                 if (alive.expired() || key != wordsFor_) return;     // блок пересоздан или трек уже сменился
                 words_ = l;
+                loading_ = false;
                 host.relayout();
             });
         });
+    }
+    // Текст песни на месте обложки и кнопок: шапка с названием, крупно строка, которая звучит (до двух строк), мельче следующая.
+    // Смена строки: новая выезжает снизу, старая уходит вверх. Перерисовывается только эта полоса.
+    void drawLyrics(Rect r, float a) {
+        auto& g = host.gfx();
+        lyricRect_ = {r.left - 4, r.top, r.right + 4, r.top + 90};
+        const float hv = zones[kTitle].hover;
+        g.text(cur_.title + (cur_.artist.empty() ? L"" : L"  ·  " + cur_.artist), {r.left, r.top + 2, r.right - 56, r.top + 20}, 11, fade(theme::dim, a), Align::Left, theme::ui, 600);
+        g.text(L"‹ плеер", {r.right - 56, r.top + 2, r.right, r.top + 20}, 10, fade(hv > .01f ? theme::accent : theme::faint, a * (.7f + .3f * hv)), Align::Right, theme::mono);
+        const float top = r.top + 26, boxH = 15.f * 1.45f * 2, w = width(r);
+        if (!words()) {
+            const std::wstring msg = m_.end <= 0 ? L"ждём длительность трека" : loading_ ? L"ищу текст…" : L"у этой песни нет текста с отметками времени";
+            g.text(msg, {r.left, top, r.right, top + boxH}, 12, fade(theme::faint, a), Align::Center);
+            return;
+        }
+        const double pos = seek_ >= 0 ? seek_ * m_.end : m_.now();
+        const int i = words_->at(pos);
+        const ULONGLONG now = GetTickCount64();
+        if (shown_ == -2) { shown_ = i; swapAt_ = 0; }
+        else if (i != shown_) {
+            if (i == shown_ + 1 && seek_ < 0 && m_.playing) { from_ = shown_; swapAt_ = now; }   // песня идёт дальше - плавно
+            else swapAt_ = 0;                                                                       // перемотали - сразу
+            shown_ = i;
+        }
+        const float t = swapAt_ ? smooth(std::min(1.f, (now - swapAt_) / (float)kSwap)) : 1.f;
+        auto line = [&](int k) { return k >= 0 && k < (int)words_->lines.size() ? words_->lines[k].second : std::wstring(); };
+        auto big = [&](int k, float dy, float al) {
+            if (al <= .003f) return;
+            std::wstring s = line(k);
+            const bool rest = s.empty();
+            if (rest) s = L"♪";
+            const float h = std::min(boxH, g.paragraphHeight(s, 15, w, 600, true)), y = top + (boxH - h) / 2 + dy;
+            g.pushClip({r.left - 4, top - 2, r.right + 4, top + boxH + 2}, 0);
+            g.paragraph(s, {r.left, y, r.right, y + h}, 15, fade(rest ? theme::faint : theme::text, a * al), 0, 600, true);
+            g.popClip();
+        };
+        auto after = [&](int k, float dy, float al) {
+            const std::wstring s = line(k);
+            if (s.empty() || al <= .003f) return;
+            g.text(s, {r.left, top + boxH + 3 + dy, r.right, top + boxH + 21 + dy}, 11.5f, fade(theme::faint, a * al), Align::Center);
+        };
+        if (t < 1) {
+            big(from_, -18 * t, (1 - t) * (1 - t));
+            after(from_ + 1, -5 * t, 1 - t);
+            big(shown_, 18 * (1 - t), t * t);
+            after(shown_ + 1, 8 * (1 - t), t);
+        } else {
+            big(shown_, 0, 1);
+            after(shown_ + 1, 0, 1);
+        }
     }
     void trackToast() {
         auto& g = host.gfx();
