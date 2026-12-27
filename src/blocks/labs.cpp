@@ -19,11 +19,31 @@ int labsLeft(Schedule& s) {
 class LabsBlock : public Block {
 public:
     explicit LabsBlock(Host& h) : Block(h), sched_(Schedule::get(h)) {
+        live_ = this;
         load();
         sortItems();
         sched_->listen(this, [this] { if (adding_) host.relayout(); });
     }
-    ~LabsBlock() override { sched_->unlisten(this); }
+    ~LabsBlock() override { sched_->unlisten(this); if (live_ == this) live_ = nullptr; }
+    // Для командной строки: список и отметка. Работает через живой блок, чтобы он не затёр изменения своим save().
+    static std::vector<std::pair<std::wstring, std::string>> list(Host& h) {
+        std::unique_ptr<LabsBlock> tmp;
+        LabsBlock* b = live_ ? live_ : (tmp = std::make_unique<LabsBlock>(h, 0)).get();
+        std::vector<std::pair<std::wstring, std::string>> v;
+        for (auto& i : b->items_) v.push_back({i.name, i.st});
+        return v;
+    }
+    static bool set(Host& h, const std::wstring& name, size_t k, char st) {
+        std::unique_ptr<LabsBlock> tmp;
+        LabsBlock* b = live_ ? live_ : (tmp = std::make_unique<LabsBlock>(h, 0)).get();
+        Item* i = b->find(name);
+        if (!i || k >= i->st.size()) return false;
+        i->st[k] = st;
+        b->save();
+        if (!tmp) b->host.relayout();
+        return true;
+    }
+    LabsBlock(Host& h, int) : Block(h), sched_(Schedule::get(h)) { load(); }   // временный, без подписок
     const wchar_t* page() override { return L"учёба"; }
     bool solo() override { return adding_; }
     bool busy() override { return adding_; }
@@ -116,6 +136,7 @@ private:
     static constexpr float kHead = 30, kRow = 30, kPick = 27, kFoot = 28, kCell = 14, kGap = 4, kName = 110;
     static constexpr size_t kMaxPick = 7, kMaxLabs = 32, kPerLine = 16;
 
+    static inline LabsBlock* live_ = nullptr;
     std::shared_ptr<Schedule> sched_;
     std::vector<Item> items_;
     std::vector<Hit> hits_;      // что под какой зоной, порядок тот же, что в zones
@@ -277,3 +298,6 @@ private:
     }
 };
 REGISTER_BLOCK(labs, LabsBlock)
+
+std::vector<std::pair<std::wstring, std::string>> labsList(Host& h) { return LabsBlock::list(h); }
+bool labsSet(Host& h, const std::wstring& name, size_t k, char st) { return LabsBlock::set(h, name, k, st); }

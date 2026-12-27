@@ -32,6 +32,7 @@ struct Host {
     virtual bool typing(Block* owner) = 0;       // идёт ввод или лежит незаконченный
     virtual void show(Block* b) = 0;             // раскрыть остров на вкладке блока
     virtual void close() = 0;
+    virtual void leave() = 0;                    // свернуться, не возвращая фокус: его заберёт то, что мы только что запустили
     virtual void drawInput(Rect r, float size, float alpha) = 0;
     virtual void drawInputBox(Rect r, float size, float alpha) = 0;   // с переносом строк, длинное прокручивается к курсору
     virtual float inputHeight(Block* owner, float size, float w) = 0;  // высота набранного с переносами
@@ -77,6 +78,9 @@ struct Block {
     virtual bool section() { return false; }  // раздел со своим заголовком: сверху отделяется чертой
     virtual bool solo() { return false; }   // на время выбора спрятать соседей по вкладке
     virtual bool busy() { return false; }   // человек что-то выбирает, но ещё не закончил: не закрываться и не сбрасывать
+    virtual bool alone() { return false; }  // раскрыт только этот блок: без вкладок и соседей (командная строка)
+    virtual void closed() {}                // остров свернулся
+    virtual void menuRows(std::vector<Menu::Row>&) {}   // свои строки в общем меню настроек
     virtual void pageClosed() {}            // вкладку закрыли или выбор отменили: вернуться к обычному виду. При busy() зовётся только по Esc
     virtual void start() {}                 // подписаться на события (запуск и пробуждение)
     virtual void stop() {}                  // отписаться от всего (сон и выход)
@@ -121,6 +125,27 @@ struct Swap {
         } else f(now, a);
     }
 };
+
+// "Win+Alt+N" -> модификаторы и клавиша для RegisterHotKey.
+inline bool parseHotKey(std::wstring s, UINT& mods, UINT& key) {
+    mods = key = 0;
+    CharUpperW(s.data());
+    s += L'+';
+    for (size_t p = 0, e; (e = s.find(L'+', p)) != std::wstring::npos; p = e + 1) {
+        std::wstring t = s.substr(p, e - p);
+        std::erase(t, L' ');
+        if (t == L"WIN") mods |= MOD_WIN;
+        else if (t == L"ALT") mods |= MOD_ALT;
+        else if (t == L"CTRL") mods |= MOD_CONTROL;
+        else if (t == L"SHIFT") mods |= MOD_SHIFT;
+        else if (t == L"SPACE" || t == L"ПРОБЕЛ") key = VK_SPACE;
+        else if (t == L"`" || t == L"~") key = VK_OEM_3;
+        else if (t.size() == 1 && ((t[0] >= L'A' && t[0] <= L'Z') || iswdigit(t[0]))) key = t[0];
+        else if (t.size() > 1 && t[0] == L'F' && _wtoi(t.c_str() + 1) >= 1 && _wtoi(t.c_str() + 1) <= 24) key = VK_F1 + _wtoi(t.c_str() + 1) - 1;
+        else return false;
+    }
+    return mods && key;
+}
 
 inline void drawScroll(Gfx& g, Rect area, size_t first, size_t shown, size_t total, float a) {
     if (!total || shown >= total) return;

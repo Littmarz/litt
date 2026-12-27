@@ -56,6 +56,7 @@ public:
         for (size_t i = 0; i < pages_.size(); ++i) if (pages_[i] == b->page()) setPage(i);
     }
     void close() override { setOpen(false); }
+    void leave() override { focus_ = false; setOpen(false); }
     void drawInput(Rect r, float size, float a) override {
         if (typed_.empty()) gfx_.text(hint_, {r.left + 5, r.top, r.right, r.bottom}, size, fade(theme::faint, a));
         std::wstring s = typed_;
@@ -218,7 +219,9 @@ private:
     static float radius(float h) { return std::min(h / 2, 26.f); }
 
     bool onPage(Block& b) const { return !*b.page() || (page_ < pages_.size() && pages_[page_] == b.page()); }
+    Block* alone() const { for (auto& b : blocks_) if (b->alone()) return b.get(); return nullptr; }
     bool visible(Block& b) const {      // блок попросил остаться на вкладке один
+        if (Block* a = alone()) return a == &b;
         if (!onPage(b)) return false;
         if (*b.page() && !b.solo()) for (auto& o : blocks_) if (o->solo() && onPage(*o)) return false;
         return true;
@@ -238,7 +241,7 @@ private:
                 f(*b, rectWH(x, y, w, h));
                 y += h + kGap;
             }
-            if (common && pages_.size() > 1) {
+            if (common && pages_.size() > 1 && !alone()) {
                 const float tw = w / pages_.size();
                 for (size_t i = 0; i < tabs_.size(); ++i) tabs_[i].r = rectWH(x + i * tw, y + 1, tw, kTabsH - 4);
                 y += kTabsH + kGap;
@@ -302,6 +305,12 @@ private:
         animate();
     }
     void cancelAll() {                   // Esc: всё недоделанное на этой вкладке забыть
+        if (Block* a = alone()) {        // командная строка: Esc прячет сразу, даже если мышь над островом
+            cancelInput(a);
+            a->pageClosed();
+            setOpen(false);
+            return;
+        }
         if (typer_) cancelInput(typer_);
         for (auto& b : blocks_) if (onPage(*b) && b->busy()) b->pageClosed();
         syncFocus();
@@ -357,7 +366,7 @@ private:
             first = false;
         });
         gfx_.dc()->SetTransform(base);
-        if (pages_.size() > 1) {
+        if (pages_.size() > 1 && !alone()) {
             const Rect f = tabs_[0].r, l = tabs_.back().r;
             const float tw = width(f);
             gfx_.fill({f.left, f.top, l.right, l.bottom}, 8, ColorF(1, 1, 1, .045f * a));
@@ -580,6 +589,7 @@ private:
         } else {
             closedAt_ = GetTickCount64();
             if (typer_) parked_ = true;
+            for (auto& b : blocks_) b->closed();
             dropFocus();
             for (auto& b : blocks_) if (onPage(*b) && !unfinished(*b)) b->pageClosed();
             clearMouse();
@@ -597,7 +607,7 @@ private:
     }
     Zone* zoneAt(D2D1_POINT_2F p) {
         if (!open_) return nullptr;
-        for (auto& z : tabs_) if (tabs_.size() > 1 && contains(z.r, p.x, p.y)) return &z;
+        for (auto& z : tabs_) if (tabs_.size() > 1 && !alone() && contains(z.r, p.x, p.y)) return &z;
         for (auto& b : blocks_) {
             if (!visible(*b) || b->panelHeight() <= 0) continue;
             for (auto& z : b->zones) if (z.on && contains(z.r, p.x, p.y)) return &z;
@@ -791,6 +801,7 @@ private:
         tabs.side = std::to_wstring(cfg_.tabs.size()) + L" из " + std::to_wstring(ARRAYSIZE(kTabs));
         size.side = std::to_wstring(cfg_.scale) + L"%";
         m.rows.push_back(play); m.rows.push_back(tabs); m.rows.push_back(size);
+        for (auto& b : blocks_) b->menuRows(m.rows);
         if (const auto v = monitors(); v.size() > 1) {
             for (size_t i = 0; i < v.size() && i < 3; ++i)
                 mon.picks.push_back({v[i].second, cfg_.monitor == v[i].first || (cfg_.monitor.empty() && v[i].main), [this, n = v[i].first] { cfg_.monitor = n; change(Redo::Place); }});

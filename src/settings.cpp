@@ -90,9 +90,10 @@ void Settings::load() {
             L"; 1 - рисовать видеокартой: больше памяти, выгоды обычно нет\r\ngpu=0\r\n"
             L"; отступ от верхнего края и сдвиг от центра (минус - влево)\r\ntop=6\r\noffset=0\r\n"
             L"; пусто - основной монитор, иначе имя вида \\\\.\\DISPLAY1\r\nmonitor=\r\n"
-            L"; порядок блоков сверху вниз, лишнее можно убрать\r\nblocks=clock,gadgets,player,volume,launcher,lessons,labs,notes,clipboard\r\nseen=clipboard,notes,gadgets\r\n"
+            L"; порядок блоков сверху вниз, лишнее можно убрать\r\nblocks=clock,gadgets,player,volume,launcher,lessons,labs,notes,clipboard,command\r\nseen=clipboard,notes,gadgets,command\r\n"
             L"; какие вкладки показывать: плеер, учёба, карман\r\ntabs=player,study,pocket\r\n"
             L"; новая заметка из любого места, пусто - выключить\r\nnoteKey=Win+Alt+N\r\n"
+            L"; командная строка из любого места, пусто - выключить\r\ncmdKey=Alt+Space\r\n"
             L"; расписание: проще выбрать в самом острове, вкладка «учёба»; подгруппа 0 - обе\r\nsource=\r\ncalendar=\r\ngroup=\r\ngroupName=\r\nsubgroup=0\r\n\r\n"
             L"; быстрый запуск: ярлыки, программы, папки или ссылки, до 8 штук\r\n[launch]\r\n" + defaultLaunch());
     auto num = [&](const wchar_t* k, int d) { return (int)GetPrivateProfileIntW(L"island", k, d, path.c_str()); };
@@ -115,7 +116,7 @@ void Settings::load() {
     std::wstring order = str(L"island", L"blocks", L"clock,player,volume,launcher,lessons,labs");
     // Блоки новых версий дописываем в старый файл один раз: если потом убрать их из blocks, они не вернутся.
     std::wstring seen = str(L"island", L"seen", L"");
-    for (const std::wstring n : {L"clipboard", L"notes", L"gadgets"}) {
+    for (const std::wstring n : {L"clipboard", L"notes", L"gadgets", L"command"}) {
         const auto old = split(seen, L','), have = split(order, L',');
         if (std::find(old.begin(), old.end(), n) != old.end()) continue;
         if (std::find(have.begin(), have.end(), n) == have.end()) order += L"," + n;
@@ -130,6 +131,7 @@ void Settings::load() {
     groupName = str(L"island", L"groupName", L"");
     subgroup = num(L"subgroup", 0);
     noteKey = str(L"island", L"noteKey", L"Win+Alt+N");
+    cmdKey = str(L"island", L"cmdKey", L"Alt+Space");
     clips = num(L"clips", 1) != 0;
     chipAll = num(L"chipAll", 1) != 0;
     devices = num(L"devices", 1) != 0;
@@ -157,6 +159,7 @@ void Settings::save() {
     put(L"popups", popups ? L"1" : L"0");
     put(L"apps", apps ? L"1" : L"0");
     put(L"study", study);
+    put(L"cmdKey", cmdKey);
     put(L"overVideo", overVideo ? L"1" : L"0");
     onlyYandex = players == L"yandex";
     put(L"onlyYandex", onlyYandex ? L"1" : L"0");

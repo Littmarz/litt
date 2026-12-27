@@ -17,6 +17,7 @@ struct Settings {
     bool devices = true;      // заряд наушников и других устройств Bluetooth
     bool chipAll = true;      // свёрнутый вид: время, пара и трек вместе; иначе что-то одно
     int scale = 100;          // размер в процентах
+    std::wstring cmdKey = L"Alt+Space";  // командная строка, пусто - без неё
     std::wstring noteKey = L"Win+Alt+N";  // сочетание для новой заметки, пусто - без него
     bool clips = true;        // помнить скопированное
     bool overVideo = true;    // поверх полноэкранного видео остаётся свёрнутый вид

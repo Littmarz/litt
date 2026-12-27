@@ -6,7 +6,19 @@
 class NotesBlock : public Block {
 public:
     explicit NotesBlock(Host& h) : Block(h) { load(); }
-    ~NotesBlock() override { stop(); }
+    ~NotesBlock() override { stop(); if (live_ == this) live_ = nullptr; }
+    // Для командной строки: новая заметка сверху, через живой блок, если он есть.
+    static bool add(Host& h, const std::wstring& text) {
+        std::unique_ptr<NotesBlock> tmp;
+        NotesBlock* b = live_ ? live_ : (tmp = std::make_unique<NotesBlock>(h)).get();
+        const std::wstring t = clean(text);
+        if (t.empty()) return false;
+        b->items_.insert(b->items_.begin(), {(long long)time(nullptr), t});
+        if (!b->save()) { b->items_.erase(b->items_.begin()); return false; }
+        b->first_ = 0;
+        if (!tmp) b->host.relayout();
+        return true;
+    }
     const wchar_t* page() override { return L"карман"; }
     bool first() override { return true; }
     bool section() override { return true; }
@@ -14,6 +26,7 @@ public:
 
     // Сочетание живёт, только пока остров не спит: в играх клавиши остаются игре.
     void start() override {
+        live_ = this;
         if (wnd_) return;
         static const ATOM cls = [] {
             WNDCLASSW c{};
@@ -24,7 +37,7 @@ public:
         if (!wnd_) return;
         SetWindowLongPtrW(wnd_, GWLP_USERDATA, (LONG_PTR)this);
         UINT mods = 0, key = 0;
-        keyOk_ = parseKey(host.cfg().noteKey, mods, key) && RegisterHotKey(wnd_, 1, mods | MOD_NOREPEAT, key);
+        keyOk_ = parseHotKey(host.cfg().noteKey, mods, key) && RegisterHotKey(wnd_, 1, mods | MOD_NOREPEAT, key);
     }
     void stop() override {
         if (!wnd_) return;
@@ -114,6 +127,7 @@ private:
     static constexpr float kHead = 32, kRow = 28, kBody = 210, kText = 12.5f, kInner = 340;   // kInner - ширина текста в поле
     static constexpr const wchar_t* kEditHint = L"текст заметки";
     static constexpr size_t kShown = 3;
+    static inline NotesBlock* live_ = nullptr;
     HWND wnd_{};
     std::vector<Note> items_;
     Note gone_;                 // последняя удалённая, пока вкладка открыта
@@ -127,23 +141,6 @@ private:
     static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (m == WM_HOTKEY) if (auto* me = (NotesBlock*)GetWindowLongPtrW(h, GWLP_USERDATA)) { me->type(true); return 0; }
         return DefWindowProcW(h, m, w, l);
-    }
-    static bool parseKey(std::wstring s, UINT& mods, UINT& key) {   // "Win+Alt+N"
-        CharUpperW(s.data());
-        s += L'+';
-        for (size_t p = 0, e; (e = s.find(L'+', p)) != std::wstring::npos; p = e + 1) {
-            std::wstring t = s.substr(p, e - p);
-            std::erase(t, L' ');
-            if (t == L"WIN") mods |= MOD_WIN;
-            else if (t == L"ALT") mods |= MOD_ALT;
-            else if (t == L"CTRL") mods |= MOD_CONTROL;
-            else if (t == L"SHIFT") mods |= MOD_SHIFT;
-            else if (t == L"SPACE") key = VK_SPACE;
-            else if (t.size() == 1 && ((t[0] >= L'A' && t[0] <= L'Z') || iswdigit(t[0]))) key = t[0];
-            else if (t.size() > 1 && t[0] == L'F' && _wtoi(t.c_str() + 1) >= 1 && _wtoi(t.c_str() + 1) <= 24) key = VK_F1 + _wtoi(t.c_str() + 1) - 1;
-            else return false;
-        }
-        return mods && key;
     }
 
     // ---- заметка целиком ----
@@ -329,3 +326,5 @@ private:
     }
 };
 REGISTER_BLOCK(notes, NotesBlock)
+
+bool notesAdd(Host& h, const std::wstring& text) { return NotesBlock::add(h, text); }
