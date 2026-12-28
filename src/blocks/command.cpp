@@ -281,6 +281,7 @@ const std::pair<const wchar_t*, const wchar_t*> kAppAlias[] = {
     {L"тг", L"telegram"}, {L"телега", L"telegram"}, {L"хром", L"chrome"}, {L"ворд", L"word"}, {L"эксель", L"excel"},
     {L"вскод", L"visual studio code"}, {L"vscode", L"visual studio code"}, {L"ям", L"яндекс музыка"}, {L"фш", L"photoshop"},
     {L"пауэрпоинт", L"powerpoint"}, {L"павер", L"powerpoint"}, {L"обс", L"obs studio"}, {L"блокнот", L"notepad"},
+    {L"клод", L"claude"}, {L"клауд", L"claude"},
 };
 }  // namespace
 
@@ -765,6 +766,8 @@ private:
             i = 1;
             if (i < w.size() && (w[i] == L"на" || w[i] == L"в" || w[i] == L"во" || w[i] == L"to")) ++i;
             if (i >= w.size()) return {};
+            if (i == 1 && w.size() == 2)   // «открой клод»: установленная программа лучше сайта, «зайди на ...» - всегда сайт
+                if (Plan p = program(w[1], w[1], true); p.act == Act::Run) return p;
             if (const Site* s = siteFor(w[i], true)) return openSite(s, join(w, i + 1));
             if (looksUrl(w[i]) && w.size() == i + 1) return url(w[i]);
             Plan p = program(join(w, i), join(w, i));
