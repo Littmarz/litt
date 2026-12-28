@@ -202,8 +202,19 @@ private:
         GetMonitorInfoW(mon_, &mi);
         const int w = (int)std::ceil(kCanvasW * scale_), h = (int)std::ceil(canvasH_ * scale_);
         px_ = (mi.rcMonitor.left + mi.rcMonitor.right - w) / 2 + (int)(cfg_.offset * scale_);
-        py_ = mi.rcWork.top;
+        // Верх считаем от края монитора: чужая верхняя полоса (оболочка с панелью) острову не мешает, он встаёт с ней в линию.
+        // Под панелью задач Windows, перенесённой наверх (Start11 и подобные), остаёмся, как раньше.
+        py_ = taskbarOnTop(mon_, mi.rcMonitor) ? mi.rcWork.top : mi.rcMonitor.top;
         SetWindowPos(view_, top(), px_, py_, w, h, SWP_NOACTIVATE | SWP_NOREDRAW);
+    }
+    static bool taskbarOnTop(HMONITOR mon, const RECT& m) {
+        for (auto cls : {L"Shell_TrayWnd", L"Shell_SecondaryTrayWnd"})
+            for (HWND h = nullptr; (h = FindWindowExW(nullptr, h, cls, nullptr));) {
+                RECT r;
+                if (!IsWindowVisible(h) || !GetWindowRect(h, &r) || MonitorFromWindow(h, MONITOR_DEFAULTTONULL) != mon) continue;
+                if (r.top <= m.top && r.right - r.left > r.bottom - r.top) return true;   // горизонтальная полоса у верхнего края
+            }
+        return false;
     }
     Rect shape() const {
         const float cx = kCanvasW / 2, t = cfg_.top + y_.v;
