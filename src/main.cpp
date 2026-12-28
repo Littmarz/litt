@@ -5,6 +5,7 @@
 #include "menu.h"
 #include "theme.h"
 #include <commdlg.h>
+#include <dwmapi.h>
 #include <mutex>
 #include <shellscalingapi.h>
 #include <wtsapi32.h>
@@ -548,8 +549,31 @@ private:
         if (on) { setOpen(false); SetWindowPos(view_, top(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); movePad(); }
         relayout();
     }
+    // Остров topmost, но Windows иногда оставляет его под обычными окнами (замечено после перезапуска Проводника).
+    // Проверка только по событиям: если выше острова лежит видимое обычное окно и задевает его, поднимаем остров обратно.
+    // Чужие topmost-окна не трогаем и с ними за верх не спорим.
+    void keepOnTop() {
+        if (sleep_ || !IsWindowVisible(view_)) return;
+        RECT me;
+        if (!GetWindowRect(pad_, &me)) return;
+        for (HWND h = GetWindow(view_, GW_HWNDPREV); h; h = GetWindow(h, GW_HWNDPREV)) {
+            if (h == pad_ || h == popup_.window() || !IsWindowVisible(h) || IsIconic(h)) continue;
+            if (GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOPMOST) continue;
+            int cloaked = 0;
+            DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof cloaked);
+            RECT r, x;
+            if (cloaked || !GetWindowRect(h, &r) || !IntersectRect(&x, &r, &me)) continue;
+            wchar_t cls[64] = L"";
+            GetClassNameW(h, cls, 64);
+            log(L"остров оказался под обычным окном %s, поднимаю", cls);
+            SetWindowPos(pad_, top(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            SetWindowPos(view_, pad_, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);   // сразу под площадкой
+            return;
+        }
+    }
     void checkSoon() {           // игры меняют размер окна не сразу: проверяем сейчас и ещё дважды, потом тишина
         checkFullscreen();
+        keepOnTop();
         SetTimer(view_, T_CHECK1, 400, nullptr);
         SetTimer(view_, T_CHECK2, 2000, nullptr);
         SetTimer(view_, T_CHECK3, 8000, nullptr);  // видео часто запускают уже после входа в полный экран
@@ -595,6 +619,7 @@ private:
         open_ = on;
         closeDelay_ = 320;
         if (on) {
+            keepOnTop();
             toastOn_ = false;
             KillTimer(view_, T_TOAST);
             const ULONGLONG away = GetTickCount64() - closedAt_;
@@ -888,7 +913,7 @@ private:
         Shell_NotifyIconW(op, &n);
     }
     LRESULT view(UINT m, WPARAM wp, LPARAM lp) {
-        if (m == msgTaskbar_ && m) { tray(NIM_ADD); return 0; }
+        if (m == msgTaskbar_ && m) { tray(NIM_ADD); keepOnTop(); return 0; }
         if (m == msgShell_ && m) {
             if (wp == 53 || wp == 54) checkSoon();   // окно вошло в полный экран / вышло из него
             return 0;
