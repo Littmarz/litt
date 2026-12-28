@@ -66,8 +66,8 @@ public:
         // Мягкий свет от обложки позади плеера.
         const Rect gr{r.left - 16, r.top - 72, r.right + 16, r.bottom + 40};
         const float t = smooth(trans_);
-        g.glow(old_.glowBmp(g), gr, a * .42f * (1 - t));
-        g.glow(cur_.glowBmp(g), gr, a * .42f * t * smooth(cur_.fade));
+        g.glow(old_.glowBmp(g), gr, a * glowK() * (1 - t));
+        g.glow(cur_.glowBmp(g), gr, a * glowK() * t * smooth(cur_.fade));
 
         if (lyrics_) drawLyrics(r, a);
         else {
@@ -80,7 +80,7 @@ public:
         for (int i : {kPrev, kNext}) {
             auto& z = zones[i];
             const float cx = (z.r.left + z.r.right) / 2, cy = (z.r.top + z.r.bottom) / 2, k = z.on ? 1.f : .3f;
-            g.circle(cx, cy, 15, fade(ColorF(1, 1, 1, .1f), a * z.hover * k));
+            g.circle(cx, cy, 15, fade(theme::over(.1f), a * z.hover * k));
             g.icon(i == kPrev ? Icon::Prev : Icon::Next, cx + (i == kPrev ? -2 : 2) * z.press, cy, 20, fade(theme::text, a * k * (.82f + .18f * z.hover)));
         }
         playButton(a, m_.playing);
@@ -101,7 +101,7 @@ public:
         const Rect z = zones[kSeek].r;
         const float cy = (z.top + z.bottom) / 2, hot = zones[kSeek].on ? std::max(zones[kSeek].hover, zones[kSeek].press) : 0, h = 3 + 2 * hot;
         Rect bar{z.left, cy - h / 2, z.right, cy + h / 2};
-        g.fill(bar, h / 2, fade(ColorF(1, 1, 1, .13f), a));
+        g.fill(bar, h / 2, fade(theme::over(.13f), a));
         if (m_.end > 0) {
             bar.right = lerp(bar.left, bar.right, clamp01((float)(pos / m_.end)));
             if (width(bar) > 1) g.fill(bar, std::min(h, width(bar)) / 2, fade(theme::accent, a));
@@ -347,11 +347,13 @@ private:
             if (r.right - r.left - w1 > 24) g.text(ar, {r.left + w1 + 8, r.top, r.right, r.bottom}, 12.5f, fade(theme::dim, a));
         });
     }
+    // Подсветка из обложки важнее темы, но на светлом фоне тёмная обложка не должна глушить текст.
+    static float glowK() { return theme::light ? .24f : .42f; }
     void cover(Track& t, Rect r, float rad, float a) {
         auto& g = host.gfx();
         const float f = t.art ? smooth(t.fade) : 0;
         if (f < 1) {
-            g.fill(r, rad, fade(ColorF(0x1c1f1e), a));
+            g.fill(r, rad, fade(theme::card, a));
             g.icon(Icon::Note, (r.left + r.right) / 2, (r.top + r.bottom) / 2, width(r) * .55f, fade(theme::faint, a * (1 - f)));
         }
         g.image(t.bmp(g), r, rad, a * f);
@@ -362,7 +364,7 @@ private:
         const float s = 40 * k * (1 + .02f * zones[kCover].hover), cx = r.left + 40, cy = r.top + 44;
         const Rect c{cx - s, cy - s, cx + s, cy + s};
         cover(t, c, 14 * k, a);
-        g.stroke(inflate(c, -.5f), 13.5f * k, fade(ColorF(1, 1, 1, .08f), a));
+        g.stroke(inflate(c, -.5f), 13.5f * k, fade(theme::over(.08f), a));
         const float x = r.left + 94 + dx;
         g.text(t.title, {x, r.top + 5, r.right + std::min(dx, 0.f), r.top + 27}, 15.5f, fade(theme::text, a), Align::Left, theme::ui, 600);
         g.text(t.artist, {x, r.top + 26, r.right + std::min(dx, 0.f), r.top + 45}, 12.5f, fade(theme::dim, a));
@@ -372,7 +374,7 @@ private:
         auto& z = zones[kToggle];
         const float cx = (z.r.left + z.r.right) / 2, cy = (z.r.top + z.r.bottom) / 2, r = 17 * (1 + .05f * z.hover - .1f * z.press);
         g.circle(cx, cy, r, fade(theme::accent, a * (.92f + .08f * z.hover)));
-        const ColorF ink(0x07110b);
+        const ColorF ink = theme::ink;
         const float m = m_.has ? morph_ : 0;
         g.icon(Icon::Play, cx + .5f, cy, 19 * (1 - .4f * m), fade(ink, a * (1 - m)));
         g.icon(Icon::Pause, cx, cy, 19 * (.6f + .4f * m), fade(ink, a * m));

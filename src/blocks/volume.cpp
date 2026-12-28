@@ -30,7 +30,7 @@ public:
         const Rect t = zones[1].r;
         const float h = 4 + 2 * std::max(zones[1].hover, zones[1].press);
         Rect bar{t.left, cy - h / 2, t.right, cy + h / 2};
-        g.fill(bar, h / 2, fade(ColorF(1, 1, 1, .11f), a));
+        g.fill(bar, h / 2, fade(theme::over(.11f), a));
         bar.right = lerp(bar.left, bar.right, v);
         if (width(bar) > 1) g.fill(bar, std::min(h, width(bar)) / 2, fade(theme::text, a * .9f));
         g.text(std::to_wstring((int)std::lround(vol_ * 100)), r, 11, fade(mute_ ? theme::faint : theme::dim, a), Align::Right, theme::mono);
@@ -57,7 +57,7 @@ private:
             const float cy = (r.top + r.bottom) / 2, v = mute_ ? 0 : vol_;
             g.icon(v <= 0.001f ? Icon::Mute : v < .5f ? Icon::VolumeLow : Icon::Volume, r.left + 7, cy, 16, fade(theme::text, a));
             Rect bar{r.left + 24, cy - 2, r.right - 30, cy + 2};
-            g.fill(bar, 2, fade(ColorF(1, 1, 1, .13f), a));
+            g.fill(bar, 2, fade(theme::over(.13f), a));
             bar.right = lerp(bar.left, bar.right, v);
             if (width(bar) > 1) g.fill(bar, std::min(2.f, width(bar) / 2), fade(theme::text, a * .9f));
             g.text(std::to_wstring((int)std::lround(vol_ * 100)), r, 11.5f, fade(mute_ ? theme::faint : theme::dim, a), Align::Right, theme::mono);

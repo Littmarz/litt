@@ -329,7 +329,7 @@ private:
             const auto list = rows();
             for (size_t i = 0; i < list.size() && i + 1 < zones.size(); ++i) {
                 const Rect q = zones[i + 1].r, t{q.left + 8, q.top, q.right - 8, q.bottom};
-                g.fill(q, 8, fade(ColorF(1, 1, 1, .07f), a * zones[i + 1].hover));
+                g.fill(q, 8, fade(theme::over(.07f), a * zones[i + 1].hover));
                 g.text(list[i].title, t, 12.5f, fade(list[i].key == L"<" ? theme::dim : sched_->ready() && list[i].key == sched_->source() ? theme::accent : theme::text, a));
                 if (!list[i].side.empty()) g.text(list[i].side, t, 10.5f, fade(theme::dim, a), Align::Right, theme::mono);
             }
@@ -340,7 +340,7 @@ private:
         auto* s = school(source_);
         head(link ? L"Календарь по ссылке" : s ? s->title : L"");
         const Rect f = zones[1].r, t{f.left + 10, f.top, f.right - 10, f.bottom};
-        g.fill(f, 9, fade(ColorF(1, 1, 1, typing ? .11f : .06f + .04f * zones[1].hover), a));
+        g.fill(f, 9, fade(theme::over(typing ? .11f : .06f + .04f * zones[1].hover), a));
         if (typing) host.drawInput(t, 12.5f, a);
         else {
             g.text(has ? title() : link ? L"нажми и вставь ссылку" : std::wstring(L"нажми и впиши, например ") + (s ? s->example : L""), {t.left, t.top, t.right - (has ? 104.f : 0.f), t.bottom}, 12.5f, fade(has ? theme::text : theme::dim, a), Align::Left, theme::ui, has ? 500 : 400);
@@ -350,7 +350,7 @@ private:
         if (!found_.empty()) {
             for (size_t i = first_, z = 3; i < found_.size() && z < zones.size(); ++i, ++z) {
                 const Rect q = zones[z].r;
-                g.fill(q, 8, fade(ColorF(1, 1, 1, .07f), a * zones[z].hover));
+                g.fill(q, 8, fade(theme::over(.07f), a * zones[z].hover));
                 g.text(found_[i].name, {q.left + 14, q.top, q.right - 8, q.bottom}, 12.5f, fade(has && found_[i].id == sched_->group() ? theme::accent : theme::text, a));
             }
             if (found_.size() > kMaxPick) {
@@ -369,8 +369,8 @@ private:
         for (size_t i = 0; i < subs.size() && i + 3 < zones.size(); ++i) {
             const bool on = sched_->sub() == subs[i];
             const Rect q = zones[i + 3].r;
-            g.fill(q, 12, fade(on ? theme::accent : ColorF(1, 1, 1, .07f + .05f * zones[i + 3].hover), a));
-            g.text(subs[i] ? std::to_wstring(subs[i]) : subs.size() > 3 ? L"все" : L"обе", q, 12, fade(on ? ColorF(0x07110b) : theme::text, a), Align::Center, theme::ui, 500);
+            g.fill(q, 12, fade(on ? theme::accent : theme::over(.07f + .05f * zones[i + 3].hover), a));
+            g.text(subs[i] ? std::to_wstring(subs[i]) : subs.size() > 3 ? L"все" : L"обе", q, 12, fade(on ? theme::ink : theme::text, a), Align::Center, theme::ui, 500);
         }
     }
     void drawFoot(Rect r, float a) {
@@ -394,7 +394,7 @@ private:
         if (!sched_->isOwn() || zones.size() < 5) return;
         const Rect q = zones[4].r, t{q.left + 8, q.top, q.right - 8, q.bottom};
         const bool typing = host.typing(this);
-        g.fill(q, 8, fade(ColorF(1, 1, 1, .07f), a * (typing ? 1.f : zones[4].hover)));
+        g.fill(q, 8, fade(theme::over(.07f), a * (typing ? 1.f : zones[4].hover)));
         if (typing) host.drawInput(t, 12.5f, a);
         else g.text(L"+ пара: 10:00 лаб Физика, 305", t, 12, fade(theme::dim, a));
     }
@@ -420,7 +420,7 @@ private:
         for (int i : {0, 1}) {
             const Rect z = zones[i].r;
             const float cx = (z.left + z.right) / 2, cy = (z.top + z.bottom) / 2;
-            g.circle(cx, cy, 12, fade(ColorF(1, 1, 1, .1f), a * zones[i].hover));
+            g.circle(cx, cy, 12, fade(theme::over(.1f), a * zones[i].hover));
             g.icon(i ? Icon::Right : Icon::Left, cx, cy, 16, fade(theme::text, a * (.55f + .45f * zones[i].hover)));
         }
     }
@@ -434,9 +434,9 @@ private:
         const bool live = d == t && !l.gone && !pass && now >= l.start && now < l.end(), past = d < t || (d == t && now >= l.end());
         const float full = a;
         a *= l.gone || pass ? .45f : past ? .5f : 1.f;
-        if (!own) g.fill({r.left - 8, r.top, r.right + 8, r.bottom - 2}, 10, fade(ColorF(1, 1, 1, .05f), full * mark));
+        if (!own) g.fill({r.left - 8, r.top, r.right + 8, r.bottom - 2}, 10, fade(theme::over(.05f), full * mark));
         if (live) g.fill({r.left - 8, r.top, r.right + 8, r.bottom - 2}, 10, fade(theme::accent, a * .08f));
-        g.fill({r.left, r.top + 5, r.left + 3, r.bottom - 7}, 1.5f, fade(l.lab() ? theme::accent : ColorF(1, 1, 1, .25f), a));  // мятная полоска - лабораторная
+        g.fill({r.left, r.top + 5, r.left + 3, r.bottom - 7}, 1.5f, fade(l.lab() ? theme::accent : theme::over(.25f), a));  // мятная полоска - лабораторная
         g.text(hm(l.start), {r.left + 11, r.top + 2, r.left + 56, r.top + 19}, 11.5f, fade(live ? theme::accent : theme::text, a), Align::Left, theme::mono, 500);
         g.text(hm(l.end()), {r.left + 11, r.top + 18, r.left + 56, r.top + 34}, 10, fade(theme::faint, a), Align::Left, theme::mono);
         const float rw = l.room.empty() ? 0 : g.textWidth(l.room, 11, theme::mono) + 2, x = r.left + 58;

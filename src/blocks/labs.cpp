@@ -105,7 +105,7 @@ public:
             const Geo ge = geo(r, y, it);
             const bool done = passed(it) || (!it.st.empty() && it.st.find_first_not_of('2') == std::string::npos);
             const float hov = rowHover((int)i);
-            g.fill({r.left - 8, y + 1, r.right + 8, y + kRow - 1}, 8, fade(ColorF(1, 1, 1, .045f), a * hov));
+            g.fill({r.left - 8, y + 1, r.right + 8, y + kRow - 1}, 8, fade(theme::over(.045f), a * hov));
             // Без клеток справа подпись: автомат или подсказка, сколько лаб.
             const std::wstring side = passed(it) ? L"автомат" : it.st.empty() ? L"сколько лаб? правый клик" : L"";
             float nameRight = ge.nameRight;
@@ -245,19 +245,19 @@ private:
         case Act::Toggle:
             if (adding_) g.text(L"отмена", h.r, 11, fade(theme::dim, a * (.8f + .2f * z.hover)), Align::Right, theme::mono);
             else {
-                g.fill(h.r, 8, fade(ColorF(1, 1, 1, .05f), a * z.hover));
+                g.fill(h.r, 8, fade(theme::over(.05f), a * z.hover));
                 g.icon(Icon::Plus, h.r.left + 16, (h.r.top + h.r.bottom) / 2, 14, fade(theme::accent, a * (.75f + .25f * z.hover)));
                 g.text(L"предмет", {h.r.left + 28, h.r.top, h.r.right, h.r.bottom}, 11, fade(theme::accent, a * (.75f + .25f * z.hover)), Align::Left, theme::mono);
             }
             break;
         case Act::Pick: {
             const auto o = options();
-            g.fill(h.r, 8, fade(ColorF(1, 1, 1, .07f), a * z.hover));
+            g.fill(h.r, 8, fade(theme::over(.07f), a * z.hover));
             if (h.i < (int)o.size()) g.text(o[h.i], t, 12.5f, fade(theme::text, a));
             break;
         }
         case Act::Custom:
-            g.fill(h.r, 8, fade(ColorF(1, 1, 1, .07f), a * (host.typing(this) ? 1.f : z.hover)));
+            g.fill(h.r, 8, fade(theme::over(.07f), a * (host.typing(this) ? 1.f : z.hover)));
             if (host.typing(this)) host.drawInput(t, 12.5f, a);
             else g.text(L"свой предмет…", t, 12.5f, fade(theme::dim, a));
             break;
@@ -275,8 +275,8 @@ private:
             g.fill(r, rad, fade(theme::accent, a * .22f));
             g.stroke(inflate(r, -.6f), rad - .6f, fade(theme::accent, a * .9f), 1.2f);
         } else {
-            g.fill(r, rad, fade(ColorF(1, 1, 1, .05f + .06f * hover), a));
-            g.stroke(inflate(r, -.5f), rad - .5f, fade(ColorF(1, 1, 1, .2f), a));
+            g.fill(r, rad, fade(theme::over(.05f + .06f * hover), a));
+            g.stroke(inflate(r, -.5f), rad - .5f, fade(theme::over(.2f), a));
         }
     }
 

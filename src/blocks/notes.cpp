@@ -82,7 +82,7 @@ public:
         if (!gone_.text.empty()) g.text(L"вернуть", zones[0].r, 11, fade(theme::accent, a * (.8f + .2f * zones[0].hover)), Align::Right, theme::mono);
         const Rect f = zones[1].r, t{f.left + 10, f.top + 6, f.right - 10, f.bottom - 6};
         const bool typing = host.typing(this) && !editing_;
-        g.fill(f, 9, fade(ColorF(1, 1, 1, typing ? .11f : .06f + .04f * zones[1].hover), a));
+        g.fill(f, 9, fade(theme::over(typing ? .11f : .06f + .04f * zones[1].hover), a));
         if (typing) host.drawInputBox(t, 12.5f, a);
         else {
             g.text(L"новая заметка", {t.left, f.top, t.right, f.bottom}, 12.5f, fade(theme::dim, a));
@@ -97,7 +97,7 @@ public:
             if (error_ && !i) continue;
             const auto& it = items_[first_ + i];
             const float y = top + i * kRow, row = zones[2 + i * 2].hover, del = zones[3 + i * 2].hover, any = std::max(row, del);
-            g.fill({r.left - 8, y, r.right + 8, y + kRow - 1}, 8, fade(ColorF(1, 1, 1, .07f), a * any));
+            g.fill({r.left - 8, y, r.right + 8, y + kRow - 1}, 8, fade(theme::over(.07f), a * any));
             const std::wstring side = when(it.at);
             const float w = g.textWidth(side, 10.5f, theme::mono);
             g.text(side, {r.right - w - 2, y, r.right, y + kRow - 1}, 10.5f, fade(theme::faint, a * (1 - any)), Align::Right, theme::mono);
@@ -191,7 +191,7 @@ private:
         g.text(editing_ ? L"сохранить" : L"изменить", zones[2].r, 11, fade(theme::accent, a * (.8f + .2f * zones[2].hover)), Align::Right, theme::mono);
         const Rect box{r.left - 4, r.top + kHead, r.right + 4, r.top + kHead + body()};
         if (editing_) {
-            g.fill(box, 9, fade(ColorF(1, 1, 1, .11f), a));
+            g.fill(box, 9, fade(theme::over(.11f), a));
             host.drawInputBox({box.left + 10, box.top + 7, box.right - 10, box.bottom - 7}, kText, a);
             return;
         }

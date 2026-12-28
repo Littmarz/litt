@@ -23,14 +23,18 @@ using Microsoft::WRL::ComPtr;
 using D2D1::ColorF;
 using Rect = D2D1_RECT_F;
 
-// ---- Палитра. Меняйте здесь, чтобы перекрасить весь остров ----
+// ---- Палитра. Текущие цвета темы: их ставит theme.cpp, наборы и правила там же ----
 namespace theme {
-inline const ColorF bg{0x0b0c0d};
-inline const ColorF text{0xf1f3f2};
-inline const ColorF dim{0x8b918e};
-inline const ColorF faint{0x565c59};
-inline const ColorF accent{0x5dffa0};
-inline const ColorF warn{0xff8a5d};
+inline ColorF bg{0x0b0c0d};       // фон острова и меню (panel)
+inline ColorF text{0xf1f3f2};
+inline ColorF dim{0x8b918e};
+inline ColorF faint{0x565c59};    // ещё тусклее dim
+inline ColorF accent{0x5dffa0};
+inline ColorF warn{0xff8a5d};
+inline ColorF ink{0x07110b};      // текст и значки на accent
+inline ColorF card{0x1c1f1e};     // заглушка обложки
+inline bool light = false;        // фон светлее текста
+inline ColorF over(float a) { ColorF c = text; c.a = a; return c; }   // подложки, наведение и линии: цвет текста с прозрачностью
 inline const wchar_t* ui = L"Segoe UI Variable Text";
 inline const wchar_t* mono = L"Cascadia Mono";
 }

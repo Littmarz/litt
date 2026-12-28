@@ -94,6 +94,7 @@ void Settings::load() {
             L"; какие вкладки показывать: плеер, учёба, карман\r\ntabs=player,study,pocket\r\n"
             L"; новая заметка из любого места, пусто - выключить\r\nnoteKey=Win+Alt+N\r\n"
             L"; командная строка из любого места, пусто - выключить\r\ncmdKey=Alt+Space\r\n"
+            L"; тема: auto (как в системе), coffee, latte, caramel, mint или custom (цвета в разделе [theme])\r\ntheme=auto\r\n"
             L"; расписание: проще выбрать в самом острове, вкладка «учёба»; подгруппа 0 - обе\r\nsource=\r\ncalendar=\r\ngroup=\r\ngroupName=\r\nsubgroup=0\r\n\r\n"
             L"; быстрый запуск: ярлыки, программы, папки или ссылки, до 8 штук\r\n[launch]\r\n" + defaultLaunch());
     auto num = [&](const wchar_t* k, int d) { return (int)GetPrivateProfileIntW(L"island", k, d, path.c_str()); };
@@ -132,6 +133,11 @@ void Settings::load() {
     subgroup = num(L"subgroup", 0);
     noteKey = str(L"island", L"noteKey", L"Win+Alt+N");
     cmdKey = str(L"island", L"cmdKey", L"Alt+Space");
+    theme = str(L"island", L"theme", L"auto");
+    if (theme != L"auto" && theme != L"custom" && !::theme::find(theme)) theme = L"auto";
+    custom = ::theme::Palette{};
+    for (auto [k, c] : {std::pair{L"panel", &custom.panel}, {L"text", &custom.text}, {L"dim", &custom.dim}, {L"accent", &custom.accent}, {L"warn", &custom.warn}})
+        ::theme::parse(str(L"theme", k, L""), *c);
     clips = num(L"clips", 1) != 0;
     chipAll = num(L"chipAll", 1) != 0;
     devices = num(L"devices", 1) != 0;
@@ -174,6 +180,13 @@ void Settings::save() {
 void Settings::saveLaunch() {
     for (size_t i = 0; i < 8; ++i)
         WritePrivateProfileStringW(L"launch", std::to_wstring(i + 1).c_str(), i < launch.size() ? launch[i].c_str() : nullptr, path.c_str());
+}
+
+void Settings::saveTheme() {
+    WritePrivateProfileStringW(L"island", L"theme", theme.c_str(), path.c_str());
+    if (theme != L"custom") return;
+    for (auto [k, c] : {std::pair{L"panel", &custom.panel}, {L"text", &custom.text}, {L"dim", &custom.dim}, {L"accent", &custom.accent}, {L"warn", &custom.warn}})
+        WritePrivateProfileStringW(L"theme", k, ::theme::hex(*c).c_str(), path.c_str());
 }
 
 void Settings::saveGroup() {

@@ -67,7 +67,7 @@ public:
     }
 
 private:
-    static constexpr float kW = 218, kSubW = 124, kGap = 5, kPad = 12, kPadV = 6, kRow = 24, kFoot = 26, kEdge = 16, kR = 14;
+    static constexpr float kW = 218, kSubW = 136, kGap = 5, kPad = 12, kPadV = 6, kRow = 24, kFoot = 26, kEdge = 16, kR = 14;
     enum : UINT_PTR { T_FRAME = 1, T_SUB, T_WATCH };
     HWND wnd_{}, prev_{};
     Gfx gfx_;
@@ -123,19 +123,22 @@ private:
         layout();
         run();
     }
+public:
+    void poke() { run(); }          // перерисовать, например пока меняется тема
+private:
     void run() { if (wnd_) { last_ = GetTickCount64(); SetTimer(wnd_, T_FRAME, 10, nullptr); } }   // таймер только на время движения
 
     void panel(Rect r, float a) {
         for (int i = 0; i < 11; ++i) { const float s = 1 - i / 11.f; gfx_.stroke(inflate(r, i + .5f), kR + i, ColorF(0, 0, 0, .16f * s * s * a), 1.4f); }
         gfx_.fill(r, kR, fade(theme::bg, a));
-        gfx_.stroke(inflate(r, -.5f), kR - .5f, ColorF(1, 1, 1, .1f * a));
+        gfx_.stroke(inflate(r, -.5f), kR - .5f, theme::over(.1f * a));
     }
     void drawSwitch(Rect r, float t, float a) {
         const float rad = height(r) / 2, x = lerp(r.left + rad, r.right - rad, t), y = r.top + rad;
-        gfx_.fill(r, rad, fade(ColorF(1, 1, 1, .13f), a * (1 - t)));
+        gfx_.fill(r, rad, fade(theme::over(.13f), a * (1 - t)));
         gfx_.fill(r, rad, fade(theme::accent, a * t));
-        gfx_.circle(x, y, 4.2f, fade(ColorF(1, 1, 1, .75f), a * (1 - t)));
-        gfx_.circle(x, y, 4.2f, fade(ColorF(0x07110b), a * t));
+        gfx_.circle(x, y, 4.2f, fade(theme::over(.75f), a * (1 - t)));
+        gfx_.circle(x, y, 4.2f, fade(theme::ink, a * t));
     }
     void drawMain(float a) {
         const Rect m = mainRect();
@@ -145,7 +148,7 @@ private:
             const Zone& z = zones_[n];
             const Rect t{m.left + kPad, z.r.top, m.right - kPad, z.r.bottom};
             const float cy = (t.top + t.bottom) / 2;
-            gfx_.fill(z.r, 7, fade(ColorF(1, 1, 1, .08f), a * (sub_ == (int)n ? 1.f : z.hover)));
+            gfx_.fill(z.r, 7, fade(theme::over(.08f), a * (sub_ == (int)n ? 1.f : z.hover)));
             gfx_.text(row.title, {t.left, t.top, t.right - (row.action ? 0.f : 28.f), t.bottom}, 11.5f, fade(row.action ? theme::warn : theme::text, a));
             if (!row.picks.empty()) {
                 gfx_.text(row.side, {t.left, t.top, t.right - 13, t.bottom}, 10.5f, fade(theme::dim, a), Align::Right);
@@ -153,7 +156,7 @@ private:
             } else if (!row.action) drawSwitch({t.right - 23, cy - 6.5f, t.right, cy + 6.5f}, smooth(knob(row)), a);
             ++n;
         }
-        gfx_.fill({m.left + kPad, m.bottom - kFoot - 1, m.right - kPad, m.bottom - kFoot}, 0, ColorF(1, 1, 1, .07f * a));
+        gfx_.fill({m.left + kPad, m.bottom - kFoot - 1, m.right - kPad, m.bottom - kFoot}, 0, theme::over(.07f * a));
         for (size_t i = 0; i < menu_.foot.size(); ++i, ++n)
             gfx_.text(menu_.foot[i].text, zones_[n].r, 10.5f, fade(theme::text, a * (.5f + .5f * zones_[n].hover)));
     }
@@ -164,8 +167,16 @@ private:
         for (auto& p : menu_.rows[sub_].picks) {
             if (n >= zones_.size()) return;
             const Zone& z = zones_[n++];
-            gfx_.fill(z.r, 7, fade(ColorF(1, 1, 1, .08f), a * z.hover));
-            gfx_.text(p.text, {s.left + kPad, z.r.top, s.right - 26, z.r.bottom}, 11.5f, fade(theme::text, a * (p.on ? 1.f : .65f + .35f * z.hover)));
+            gfx_.fill(z.r, 7, fade(theme::over(.08f), a * z.hover));
+            float tx = s.left + kPad;
+            if (!p.dots.empty()) {           // образец: кружок фона, в нём точка акцента
+                const float cx = tx + 6, cy = (z.r.top + z.r.bottom) / 2;
+                gfx_.circle(cx, cy, 6, fade(p.dots[0], a));
+                gfx_.ring(cx, cy, 6, 0, 1, fade(theme::over(.28f), a), 1);
+                for (size_t i = 1; i < p.dots.size(); ++i) gfx_.circle(cx, cy, 2.6f, fade(p.dots[i], a));
+                tx += 18;
+            }
+            gfx_.text(p.text, {tx, z.r.top, s.right - 26, z.r.bottom}, 11.5f, fade(theme::text, a * (p.on ? 1.f : .65f + .35f * z.hover)));
             if (p.on) gfx_.icon(Icon::Check, s.right - kPad - 5, (z.r.top + z.r.bottom) / 2, 13, fade(theme::accent, a));
         }
     }

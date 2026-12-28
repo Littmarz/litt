@@ -3,6 +3,8 @@
 #include "fullscreen.h"
 #include "media.h"
 #include "menu.h"
+#include "theme.h"
+#include <commdlg.h>
 #include <mutex>
 #include <shellscalingapi.h>
 #include <wtsapi32.h>
@@ -356,6 +358,7 @@ private:
         mv |= approach(pageT_, 1.f, dt, 13.f);
         mv |= approach(tabX_, (float)page_, dt, 16.f);
         for (auto& b : blocks_) mv |= b->step(dt);
+        if (theme::step(dt)) { mv = true; if (popup_.shown()) popup_.poke(); }
         eachZone([&](Zone& z) {
             mv |= approach(z.hover, z.over && z.on ? 1.f : 0.f, dt, 16);
             mv |= approach(z.press, z.down ? 1.f : 0.f, dt, z.down ? 30.f : 14.f);
@@ -373,15 +376,15 @@ private:
             gfx_.dc()->SetTransform(common ? base : D2D1::Matrix3x2F::Translation(pageDir_ * 16 * (1 - pt), 0) * base);
             b.drawPanel(r, common ? a : a * pt);
             if (common) return;
-            if (b.section() && !first) gfx_.fill({r.left, r.top - 8, r.right, r.top - 7}, 0, ColorF(1, 1, 1, .07f * a * pt));
+            if (b.section() && !first) gfx_.fill({r.left, r.top - 8, r.right, r.top - 7}, 0, theme::over(.07f * a * pt));
             first = false;
         });
         gfx_.dc()->SetTransform(base);
         if (pages_.size() > 1 && !alone()) {
             const Rect f = tabs_[0].r, l = tabs_.back().r;
             const float tw = width(f);
-            gfx_.fill({f.left, f.top, l.right, l.bottom}, 8, ColorF(1, 1, 1, .045f * a));
-            gfx_.fill(inflate(rectWH(f.left + tabX_ * tw, f.top, tw, height(f)), -2), 6.5f, ColorF(1, 1, 1, .10f * a));
+            gfx_.fill({f.left, f.top, l.right, l.bottom}, 8, theme::over(.045f * a));
+            gfx_.fill(inflate(rectWH(f.left + tabX_ * tw, f.top, tw, height(f)), -2), 6.5f, theme::over(.10f * a));
             for (size_t i = 0; i < tabs_.size(); ++i) {
                 const float on = clamp01(1 - std::fabs(tabX_ - i));
                 gfx_.text(pages_[i], tabs_[i].r, 11, fade(theme::text, a * lerp(.5f + .25f * tabs_[i].hover, 1.f, on)), Align::Center, theme::mono);
@@ -428,7 +431,7 @@ private:
         if (chips > .003f) drawChips(line, chips);
         if (toast_ && ta > .003f) toast_(line, ta);
         gfx_.popClip();
-        gfx_.stroke(inflate(r, -.5f), rad - .5f, ColorF(1, 1, 1, .085f));
+        gfx_.stroke(inflate(r, -.5f), rad - .5f, theme::over(.085f));
 
         finish();
     }
@@ -578,6 +581,7 @@ private:
     }
     void reload() {
         cfg_.load();
+        applyTheme(true);
         if (!sleep_) goSleep();
         full_ = nullptr; video_ = asking_ = false;
         buildBlocks();
@@ -812,6 +816,7 @@ private:
         tabs.side = std::to_wstring(cfg_.tabs.size()) + L" из " + std::to_wstring(ARRAYSIZE(kTabs));
         size.side = std::to_wstring(cfg_.scale) + L"%";
         m.rows.push_back(play); m.rows.push_back(tabs); m.rows.push_back(size);
+        themeRows(m);
         for (auto& b : blocks_) b->menuRows(m.rows);
         if (const auto v = monitors(); v.size() > 1) {
             for (size_t i = 0; i < v.size() && i < 3; ++i)
@@ -823,6 +828,53 @@ private:
                     {L"перечитать", false, [this] { reload(); }},
                     {sleep_ & S_HIDDEN ? L"показать" : L"скрыть", false, [this] { setSleep(S_HIDDEN, !(sleep_ & S_HIDDEN)); }},
                     {L"выход", false, [this] { DestroyWindow(view_); }}};
+    }
+
+    // ---------- тема ----------
+    void applyTheme(bool smooth) {
+        theme::set(theme::resolve(cfg_.theme, cfg_.custom), smooth && !sleep_ && gfx_.ready());
+        moving_ = true;
+    }
+    void themeRows(Menu& m) {
+        Menu::Row row{L"Тема"};
+        auto pick = [&](const wchar_t* text, const std::wstring& key, std::vector<ColorF> dots) {
+            row.picks.push_back({text, cfg_.theme == key, [this, key] {
+                if (key == L"custom" && cfg_.theme != L"custom") cfg_.custom = theme::target();   // свои цвета начинаются с того, что видно
+                cfg_.theme = key; cfg_.saveTheme(); applyTheme(true);
+            }, std::move(dots)});
+            if (cfg_.theme == key) row.side = key == L"auto" ? L"как в системе" : text;
+        };
+        theme::Palette shared;
+        const bool has = theme::readFile(theme::sharedFile(), shared);
+        pick(L"Как в системе", L"auto", has ? std::vector<ColorF>{shared.panel, shared.accent} : std::vector<ColorF>{});
+        for (auto& p : theme::presets) pick(p.name, p.key, {p.p.panel, p.p.accent});
+        pick(L"Свои цвета", L"custom", {cfg_.custom.panel, cfg_.custom.accent});
+        m.rows.push_back(row);
+        if (cfg_.theme != L"custom") return;
+        Menu::Row own{L"Свои цвета"};
+        const std::pair<const wchar_t*, ColorF theme::Palette::*> keys[] = {{L"Фон", &theme::Palette::panel}, {L"Текст", &theme::Palette::text},
+            {L"Тусклый", &theme::Palette::dim}, {L"Акцент", &theme::Palette::accent}, {L"Важное", &theme::Palette::warn}};
+        for (auto [t, f] : keys)
+            own.picks.push_back({t, false, [this, f, t] { post([this, f, t] { pickColor(f, t); }); }, {cfg_.custom.*f}});
+        m.rows.push_back(own);
+    }
+    // Штатное окно выбора цвета Windows. Меню при этом закрывается само: фокус уходит в окно.
+    void pickColor(ColorF theme::Palette::* f, const wchar_t* what) {
+        static COLORREF mine[16]{};
+        const ColorF c = cfg_.custom.*f;
+        CHOOSECOLORW cc{sizeof cc};
+        cc.rgbResult = RGB((int)std::lround(c.r * 255), (int)std::lround(c.g * 255), (int)std::lround(c.b * 255));
+        cc.lpCustColors = mine;
+        cc.Flags = CC_RGBINIT | CC_FULLOPEN | CC_ANYCOLOR | CC_ENABLEHOOK;
+        static std::wstring title;
+        title = L"Litt: " + std::wstring(what);
+        cc.lpfnHook = [](HWND h, UINT m, WPARAM, LPARAM) -> UINT_PTR {
+            if (m == WM_INITDIALOG) { SetWindowTextW(h, title.c_str()); SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE); SetForegroundWindow(h); }
+            return 0;
+        };
+        if (!ChooseColorW(&cc)) return;
+        cfg_.custom.*f = ColorF(GetRValue(cc.rgbResult) / 255.f, GetGValue(cc.rgbResult) / 255.f, GetBValue(cc.rgbResult) / 255.f);
+        cfg_.theme = L"custom"; cfg_.saveTheme(); applyTheme(true);
     }
 
     // ---------- трей ----------
@@ -910,6 +962,7 @@ int App::run(HINSTANCE inst, bool logOn) {
     inst_ = inst; logOn_ = logOn; self_ = this;
     QueryPerformanceFrequency(&freq_);
     cfg_.load();
+    applyTheme(false);
 
     WNDCLASSEXW c{sizeof c};
     c.hInstance = inst;
@@ -940,6 +993,8 @@ int App::run(HINSTANCE inst, bool logOn) {
     WTSRegisterSessionNotification(view_, NOTIFY_FOR_THIS_SESSION);
     tray(NIM_ADD);
     checkFullscreen();
+    // Общий файл темы меняет оболочка: ловим событие папки, опроса нет.
+    theme::watch([this] { post([this] { if (cfg_.theme == L"auto") applyTheme(true); }); });
 
     bool wasMoving = false;
     MSG msg;
@@ -964,6 +1019,7 @@ int App::run(HINSTANCE inst, bool logOn) {
             draw(&dirty_);
         }
     }
+    theme::unwatch();
     tray(NIM_DELETE);
     SHAppBarMessage(ABM_REMOVE, &ab);
     UnhookWinEvent(hook);

@@ -78,7 +78,7 @@ public:
             const auto& it = items[first_ + i];
             const float y = r.top + kHead + i * kRow, row = zones[1 + i * 2].hover, del = zones[2 + i * 2].hover, any = std::max(row, del);
             const bool done = copied_ && !(first_ + i);
-            g.fill({r.left - 8, y, r.right + 8, y + kRow - 1}, 8, fade(ColorF(1, 1, 1, .07f), a * any));
+            g.fill({r.left - 8, y, r.right + 8, y + kRow - 1}, 8, fade(theme::over(.07f), a * any));
             const std::wstring side = done ? L"в буфере" : it.time;
             const float w = g.textWidth(side, 10.5f, theme::mono);
             g.text(side, {r.right - w - 2, y, r.right, y + kRow - 1}, 10.5f, fade(done ? theme::accent : theme::faint, a * (done ? 1 : 1 - any)), Align::Right, theme::mono);

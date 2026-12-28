@@ -336,7 +336,7 @@ public:
         const long long left = end_ ? std::max(0LL, end_ - nowMs()) : 0;
         const float cy = (r.top + r.bottom) / 2;
         const float part = end_ && total_ ? (float)left / total_ : 0.f;
-        g.ring(r.left + 8, cy, 5.5f, 0, 1, fade(ColorF(1, 1, 1, .15f), a), 1.6f);
+        g.ring(r.left + 8, cy, 5.5f, 0, 1, fade(theme::over(.15f), a), 1.6f);
         if (part > 0) g.ring(r.left + 8, cy, 5.5f, 1 - part, 1, fade(theme::accent, a), 1.6f);
         const bool blink = rang_ && (GetTickCount64() / 500) % 2;
         g.text(end_ ? clock(left) : L"время", {r.left + 18, r.top, r.right, r.bottom}, 12, fade(rang_ ? theme::accent : theme::text, a * (blink ? .35f : 1.f)), Align::Left, theme::mono);
@@ -369,7 +369,7 @@ public:
         auto& g = host.gfx();
         update();
         const Rect f{r.left - 4, r.top, r.right + 4, r.top + kField};
-        g.fill(f, 10, fade(ColorF(1, 1, 1, .1f), a));
+        g.fill(f, 10, fade(theme::over(.1f), a));
         g.icon(Icon::Right, f.left + 15, (f.top + f.bottom) / 2, 14, fade(theme::accent, a));
         const Rect t{f.left + 28, f.top, f.right - 12, f.bottom};
         if (host.typing(this)) host.drawInput(t, 14, a);
@@ -395,7 +395,7 @@ public:
                     const Rect q = rectWH(x0 + k * (c + gap), cy - c / 2, c, c);
                     if (row.cells[k] == '2') g.fill(q, 2, fade(theme::accent, a * (row.dim ? .6f : 1.f)));
                     else if (row.cells[k] == '1') { g.fill(q, 2, fade(theme::accent, a * .22f)); g.stroke(inflate(q, -.5f), 1.5f, fade(theme::accent, a * .9f), 1); }
-                    else g.stroke(inflate(q, -.5f), 1.5f, fade(ColorF(1, 1, 1, .3f), a), 1);
+                    else g.stroke(inflate(q, -.5f), 1.5f, fade(theme::over(.3f), a), 1);
                 }
                 rw += w + 10;
             }

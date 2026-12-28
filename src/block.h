@@ -44,7 +44,7 @@ struct Host {
 // Область, реагирующая на мышь. hover и press (0..1) анимируются сами.
 // Строки всплывающего меню (само меню - menu.h).
 struct Menu {
-    struct Pick { std::wstring text; bool on = false; std::function<void()> act; };
+    struct Pick { std::wstring text; bool on = false; std::function<void()> act; std::vector<ColorF> dots; };   // dots - образец цвета: фон и акцент
     struct Row {
         std::wstring title;
         bool on = false;
@@ -150,8 +150,8 @@ inline bool parseHotKey(std::wstring s, UINT& mods, UINT& key) {
 inline void drawScroll(Gfx& g, Rect area, size_t first, size_t shown, size_t total, float a) {
     if (!total || shown >= total) return;
     const float h = height(area), x = area.right + 10, y = area.top + h * first / total;
-    g.fill({x, area.top, x + 2, area.bottom}, 1, fade(ColorF(1, 1, 1, .05f), a));
-    g.fill({x, y, x + 2, y + h * shown / total}, 1, fade(ColorF(1, 1, 1, .28f), a));
+    g.fill({x, area.top, x + 2, area.bottom}, 1, fade(theme::over(.05f), a));
+    g.fill({x, y, x + 2, y + h * shown / total}, 1, fade(theme::over(.28f), a));
 }
 
 using BlockFactory = std::function<std::unique_ptr<Block>(Host&)>;

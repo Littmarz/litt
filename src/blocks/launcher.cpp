@@ -65,13 +65,13 @@ public:
         for (size_t i = 0; i < items_.size() && i < zones.size(); ++i) {
             auto& it = items_[i]; auto& z = zones[i];
             if (!it.bmp && !it.px.empty()) it.bmp = g.bitmap(it.size, it.size, it.px.data());
-            g.fill(inflate(z.r, -1), 10, fade(ColorF(1, 1, 1, .09f), a * z.hover));
+            g.fill(inflate(z.r, -1), 10, fade(theme::over(.09f), a * z.hover));
             const float cx = (z.r.left + z.r.right) / 2, cy = (z.r.top + z.r.bottom) / 2, s = 12 * (1 + .1f * z.hover - .14f * z.press);
             if (it.bmp) g.image(it.bmp.Get(), {cx - s, cy - s, cx + s, cy + s}, 0, a);
             else if (it.tried) {                  // у сайтов значка нет - первая буква
                 std::wstring c = it.name.substr(0, 1);
                 CharUpperW(c.data());
-                g.circle(cx, cy, s, fade(ColorF(1, 1, 1, .12f), a));
+                g.circle(cx, cy, s, fade(theme::over(.12f), a));
                 g.text(c, {cx - s, cy - s, cx + s, cy + s}, 12.5f, fade(theme::text, a), Align::Center, theme::ui, 600);
             }
             named = std::max(named, z.over ? z.hover : 0.f);
@@ -79,7 +79,7 @@ public:
         if (items_.size() < zones.size()) {        // плюс уступает место имени под курсором
             const auto& z = zones[items_.size()];
             const float cx = (z.r.left + z.r.right) / 2, cy = (z.r.top + z.r.bottom) / 2, k = a * (1 - named);
-            g.circle(cx, cy, 12 * (1 + .08f * z.hover - .12f * z.press), fade(ColorF(1, 1, 1, .06f + .08f * z.hover), k));
+            g.circle(cx, cy, 12 * (1 + .08f * z.hover - .12f * z.press), fade(theme::over(.06f + .08f * z.hover), k));
             g.icon(Icon::Plus, cx, cy, 16, fade(theme::text, k * (.5f + .5f * z.hover)));
             g.text(items_.empty() ? L"добавить приложение" : L"добавить", {z.r.right + 2, r.top, r.right, r.bottom}, 11, fade(theme::dim, items_.empty() ? k : k * z.hover), Align::Right, theme::mono);
         }
@@ -179,7 +179,7 @@ private:
         g.text(L"отмена", zones[0].r, 11, fade(theme::dim, a * (.8f + .2f * zones[0].hover)), Align::Right, theme::mono);
         const Rect f = zones[1].r, t{f.left + 10, f.top, f.right - 10, f.bottom};
         const bool typing = host.typing(this);
-        g.fill(f, 9, fade(ColorF(1, 1, 1, typing ? .11f : .06f + .04f * zones[1].hover), a));
+        g.fill(f, 9, fade(theme::over(typing ? .11f : .06f + .04f * zones[1].hover), a));
         if (typing) host.drawInput(t, 12.5f, a);
         else g.text(L"нажми и впиши название", t, 12.5f, fade(theme::dim, a));
         const auto list = found();
@@ -189,7 +189,7 @@ private:
             g.text(!listed_ ? L"Ищу приложения…" : link ? L"Нажми Enter, чтобы добавить ссылку" : L"Не нашлось. Попробуй выбрать файл", rectWH(r.left, top, width(r), kRow), 12, fade(theme::dim, a));
         }
         for (size_t i = first_, z = 3; i < list.size() && z < zones.size(); ++i, ++z) {
-            g.fill(zones[z].r, 8, fade(ColorF(1, 1, 1, .07f), a * zones[z].hover));
+            g.fill(zones[z].r, 8, fade(theme::over(.07f), a * zones[z].hover));
             g.text(list[i]->name, {r.left, zones[z].r.top, r.right - 8, zones[z].r.bottom}, 12.5f, fade(theme::text, a));
         }
         drawScroll(g, {r.left, top + 4, r.right, top + kRows * kRow - 4}, first_, kRows, list.size(), a);
