@@ -13,6 +13,10 @@ public:
     bool begin(float scale, const Rect* part = nullptr);  // part - перерисовать только этот прямоугольник
     HRESULT end();                                       // показывает кадр, ждёт vsync
     bool partialOk() const { return full_ >= 2; }        // оба буфера уже содержат целый кадр
+#ifdef LITT_LAB
+    double presentMs = 0;                                // замеры пробной сборки: сколько ушло на Present
+    int misses = 0;                                      // сколько раз раскладку текста пришлось строить заново
+#endif
 
     void text(const std::wstring& s, Rect r, float size, ColorF c, Align a = Align::Left,
               const wchar_t* font = theme::ui, int weight = 400);

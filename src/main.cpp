@@ -6,6 +6,7 @@
 #include "theme.h"
 #include <commdlg.h>
 #include <dwmapi.h>
+#include <array>
 #include <mutex>
 #include <shellscalingapi.h>
 #include <wtsapi32.h>
@@ -441,12 +442,81 @@ private:
         if (const HRESULT hr = gfx_.end(); FAILED(hr)) { log(L"видеоустройство потеряно %08x", hr); rebuildGfx(); moving_ = true; }
     }
 
+#ifdef LITT_LAB
+    // Замеры пробной сборки: время работы кадра без Present, отклик на ввод, что будит в покое, запуск.
+    struct Perf {
+        std::vector<float> work;     // мс на кадр без Present, за текущую анимацию
+        std::vector<std::array<float, 4>> parts;   // раскладка, шаг, отрисовка, промахи - по кадрам
+        double tl = 0, ts = 0;
+        double present = 0;          // сумма Present за анимацию
+        int misses = 0;              // промахи кэша раскладок за анимацию
+        double inputAt = 0;          // когда пришёл ввод, ещё без ответа кадром
+        const wchar_t* input = L"";
+        bool shown = false;
+        std::map<std::wstring, int> wakes;
+    } perf_;
+    static double qms() { LARGE_INTEGER n, f; QueryPerformanceCounter(&n); QueryPerformanceFrequency(&f); return n.QuadPart * 1000.0 / f.QuadPart; }
+    void mark(const wchar_t* what) { const double n = qms(); if (!perf_.inputAt || n - perf_.inputAt > 300) { perf_.inputAt = n; perf_.input = what; } }   // ввод без ответа кадром старше 300 мс не в счёт
+    void perfFrame(double t0) {
+        const double total = qms() - t0;
+        perf_.work.push_back((float)std::max(0.0, total - gfx_.presentMs));
+        perf_.parts.push_back({(float)perf_.tl, (float)perf_.ts, (float)std::max(0.0, total - gfx_.presentMs - perf_.tl - perf_.ts), (float)gfx_.misses});
+        perf_.tl = perf_.ts = 0;
+        perf_.present += gfx_.presentMs;
+        perf_.misses += gfx_.misses;
+        gfx_.presentMs = 0; gfx_.misses = 0;
+        if (perf_.inputAt) { log(L"[perf] отклик (%s): %.2f мс до показанного кадра", perf_.input, qms() - perf_.inputAt); perf_.inputAt = 0; }
+        if (!perf_.shown) {
+            perf_.shown = true;
+            FILETIME c, x, k, u; GetProcessTimes(GetCurrentProcess(), &c, &x, &k, &u);
+            FILETIME now; GetSystemTimePreciseAsFileTime(&now);
+            const double ms = ((((ULONGLONG)now.dwHighDateTime << 32) | now.dwLowDateTime) - (((ULONGLONG)c.dwHighDateTime << 32) | c.dwLowDateTime)) / 1e4;
+            log(L"[perf] запуск: первый кадр через %.1f мс после старта процесса", ms);
+        }
+    }
+    void perfAnim() {
+        auto& v = perf_.work;
+        if (v.empty()) return;
+        std::vector<float> s = v;
+        std::sort(s.begin(), s.end());
+        const float p95 = s[std::min(s.size() - 1, (size_t)(s.size() * .95))], med = s[s.size() / 2];
+        log(L"[perf] анимация %zu кадров: работа медиана %.2f, p95 %.2f, макс %.2f мс; Present в среднем %.2f мс; промахов раскладок %d",
+            s.size(), med, p95, s.back(), perf_.present / s.size(), perf_.misses);
+        const size_t i = std::max_element(v.begin(), v.end()) - v.begin();
+        if (i < perf_.parts.size()) { auto& q = perf_.parts[i]; log(L"[perf]   худший кадр №%zu: раскладка %.2f, шаг %.2f, отрисовка %.2f мс, промахов %.0f", i + 1, q[0], q[1], q[2], q[3]); }
+        v.clear(); perf_.parts.clear(); perf_.present = 0; perf_.misses = 0;
+    }
+    void perfWake(const MSG& m) {
+        wchar_t k[64];
+        if (m.message == WM_TIMER) { wchar_t c[32] = L""; GetClassNameW(m.hwnd, c, 32); swprintf_s(k, L"таймер %s#%llu", c, (unsigned long long)m.wParam); }
+        else swprintf_s(k, L"сообщение %04x", m.message);
+        ++perf_.wakes[k];
+    }
+    void perfDump() {
+        std::wstring s;
+        for (auto& [k, n] : perf_.wakes) s += L" " + k + L"=" + std::to_wstring(n) + L";";
+        log(L"[perf] пробуждения:%s", s.empty() ? L" нет" : s.c_str());
+        perf_.wakes.clear();
+    }
+#endif
     void frame(bool fresh) {
+#ifdef LITT_LAB
+        const double t0 = qms();
+        struct Done { App* a; double t; ~Done() { a->perfFrame(t); } } done{this, t0};
+#endif
         LARGE_INTEGER n; QueryPerformanceCounter(&n);
         const float dt = fresh ? 1 / 120.f : std::min((n.QuadPart - last_.QuadPart) / (float)freq_.QuadPart, .05f);
         last_ = n;
+#ifdef LITT_LAB
+        double tq = qms();
+        if (layoutDirty_) layout();
+        perf_.tl = qms() - tq; tq = qms();
+        moving_ = step(dt);
+        perf_.ts = qms() - tq;
+#else
         if (layoutDirty_) layout();
         moving_ = step(dt);
+#endif
         draw();
         // Перед покоем нужен ещё один целый кадр, чтобы оба буфера совпали.
         if (!moving_) draw();
@@ -660,6 +730,12 @@ private:
     static float frac(const Zone& z, float x) { return clamp01((x - z.r.left) / width(z.r)); }
 
     LRESULT pad(UINT m, WPARAM wp, LPARAM lp) {
+#ifdef LITT_LAB
+        if (m == WM_MOUSEMOVE) mark(L"движение мыши");
+        else if (m == WM_LBUTTONDOWN || m == WM_LBUTTONUP) mark(L"клик");
+        else if (m == WM_CHAR) mark(L"символ");
+        else if (m == WM_MOUSEWHEEL) mark(L"колесо");
+#endif
         switch (m) {
         case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
         case WM_SETCURSOR: SetCursor(LoadCursorW(nullptr, IDC_ARROW)); return TRUE;
@@ -907,6 +983,9 @@ private:
 
     // ---------- трей ----------
     void tray(DWORD op) {
+#ifdef LITT_LAB
+        return;                  // пробная копия живёт без значка: она бывает на невидимом столе, а трей у пользователя на виду
+#endif
         NOTIFYICONDATAW n{sizeof n};
         n.hWnd = view_; n.uID = 1;
         n.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
@@ -953,7 +1032,14 @@ private:
         case WM_BAR:
             if (wp == ABN_FULLSCREENAPP) checkSoon();
             return 0;
-        case WM_PIN: pinned_ = wp != 0; setOpen(pinned_); if (wp) setPage(wp - 1); return 0;
+#ifdef LITT_LAB
+        case WM_APP + 40: perfDump(); return 0;
+#endif
+        case WM_PIN:
+#ifdef LITT_LAB
+            mark(wp ? L"раскрыть" : L"закрыть");
+#endif
+            pinned_ = wp != 0; setOpen(pinned_); if (wp) setPage(wp - 1); return 0;
         case WM_SHOWUP: setSleep(S_HIDDEN, false); return 0;
         case WM_DISPLAYCHANGE: case WM_DPICHANGED:
             if (!sleep_) { goSleep(); wake(); } else pickMonitor();
@@ -1059,6 +1145,9 @@ int App::run(HINSTANCE inst, bool logOn) {
     while (!quit_) {
         if ((!moving_ && !part_) || sleep_) {               // покой: поток спит до следующего события
             if (GetMessageW(&msg, nullptr, 0, 0) <= 0) break;
+#ifdef LITT_LAB
+            perfWake(msg);
+#endif
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
@@ -1067,6 +1156,9 @@ int App::run(HINSTANCE inst, bool logOn) {
         if (moving_) {
             if (!wasMoving) { animFrames_ = frames_; animStart_ = GetTickCount64(); animCpu_ = cpuMs(); }
             frame(!wasMoving);                  // Present внутри ждёт vsync
+#ifdef LITT_LAB
+            if (!moving_) perfAnim();
+#endif
             if (!moving_ && logOn_ && frames_ - animFrames_ > 8)
                 log(L"анимация: %llu кадров за %llu мс, процессор %.1f мс", frames_ - animFrames_, GetTickCount64() - animStart_, cpuMs() - animCpu_);
             wasMoving = moving_;

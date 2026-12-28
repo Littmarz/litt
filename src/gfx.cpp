@@ -87,9 +87,16 @@ HRESULT Gfx::end() {
     HRESULT hr = dc_->EndDraw();
     dc_->SetTarget(nullptr);
     if (FAILED(hr)) return hr;
-    if (!part_) { ++full_; return swap_->Present(1, 0); }
+#ifdef LITT_LAB
+    LARGE_INTEGER a, b, f; QueryPerformanceCounter(&a); QueryPerformanceFrequency(&f);
+#endif
+    if (!part_) ++full_;
     DXGI_PRESENT_PARAMETERS pp{1, &dirty_, nullptr, nullptr};
-    return swap_->Present1(1, 0, &pp);
+    hr = part_ ? swap_->Present1(1, 0, &pp) : swap_->Present(1, 0);
+#ifdef LITT_LAB
+    QueryPerformanceCounter(&b); presentMs += (b.QuadPart - a.QuadPart) * 1000.0 / f.QuadPart;
+#endif
+    return hr;
 }
 
 ID2D1SolidColorBrush* Gfx::brush(ColorF c) { brush_->SetColor(c); return brush_.Get(); }
@@ -103,6 +110,9 @@ IDWriteTextLayout* Gfx::layout(const std::wstring& s, float size, const wchar_t*
             if (i) std::rotate(cache_.begin(), cache_.begin() + i, cache_.begin() + i + 1);
             return cache_[0].layout.Get();
         }
+#ifdef LITT_LAB
+    ++misses;
+#endif
     ComPtr<IDWriteTextFormat> f;
     if (FAILED(dw_->CreateTextFormat(font, nullptr, (DWRITE_FONT_WEIGHT)weight, DWRITE_FONT_STYLE_NORMAL,
                                      DWRITE_FONT_STRETCH_NORMAL, size, L"ru-ru", &f))) return nullptr;
@@ -142,6 +152,9 @@ IDWriteTextLayout* Gfx::wrapped(const std::wstring& s, float size, float w, int 
             if (i) std::rotate(cache_.begin(), cache_.begin() + i, cache_.begin() + i + 1);
             return cache_[0].layout.Get();
         }
+#ifdef LITT_LAB
+    ++misses;
+#endif
     ComPtr<IDWriteTextFormat> f;
     if (!dw_ || FAILED(dw_->CreateTextFormat(theme::ui, nullptr, (DWRITE_FONT_WEIGHT)weight, DWRITE_FONT_STYLE_NORMAL,
                                              DWRITE_FONT_STRETCH_NORMAL, size, L"ru-ru", &f))) return nullptr;
