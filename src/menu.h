@@ -21,7 +21,7 @@ public:
         t_ = subT_ = 0; sub_ = want_ = -1; closing_ = tracking_ = false;
         static const ATOM cls = [] {
             WNDCLASSW c{};
-            c.lpfnWndProc = proc; c.hInstance = GetModuleHandleW(nullptr); c.lpszClassName = L"LittMenu"; c.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+            c.lpfnWndProc = proc; c.hInstance = GetModuleHandleW(nullptr); c.lpszClassName = LITT_NAME(L"LittMenu"); c.hCursor = LoadCursorW(nullptr, IDC_ARROW);
             return RegisterClassW(&c);
         }();
         MONITORINFO mi{sizeof mi};

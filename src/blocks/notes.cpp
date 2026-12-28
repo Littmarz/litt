@@ -30,7 +30,7 @@ public:
         if (wnd_) return;
         static const ATOM cls = [] {
             WNDCLASSW c{};
-            c.lpfnWndProc = proc; c.hInstance = GetModuleHandleW(nullptr); c.lpszClassName = L"LittNotes";
+            c.lpfnWndProc = proc; c.hInstance = GetModuleHandleW(nullptr); c.lpszClassName = LITT_NAME(L"LittNotes");
             return RegisterClassW(&c);
         }();
         wnd_ = CreateWindowExW(0, MAKEINTATOM(cls), L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr);

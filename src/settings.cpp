@@ -133,6 +133,9 @@ void Settings::load() {
     subgroup = num(L"subgroup", 0);
     noteKey = str(L"island", L"noteKey", L"Win+Alt+N");
     cmdKey = str(L"island", L"cmdKey", L"Alt+Space");
+#ifdef LITT_LAB
+    noteKey.clear(); cmdKey.clear();      // пробная копия не отбирает сочетания у рабочей
+#endif
     theme = str(L"island", L"theme", L"auto");
     if (theme != L"auto" && theme != L"custom" && !::theme::find(theme)) theme = L"auto";
     custom = ::theme::Palette{};
@@ -200,10 +203,16 @@ void Settings::saveGroup() {
 static const wchar_t* kRun = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
 bool autostartEnabled() {
+#ifdef LITT_LAB
+    return false;
+#endif
     return RegGetValueW(HKEY_CURRENT_USER, kRun, L"Litt", RRF_RT_REG_SZ, nullptr, nullptr, nullptr) == ERROR_SUCCESS;
 }
 
 void setAutostart(bool on) {
+#ifdef LITT_LAB
+    return;                               // автозапуск - дело рабочей копии
+#endif
     if (!on) { RegDeleteKeyValueW(HKEY_CURRENT_USER, kRun, L"Litt"); return; }
     wchar_t b[MAX_PATH * 2];
     GetModuleFileNameW(nullptr, b, ARRAYSIZE(b));

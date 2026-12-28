@@ -23,6 +23,14 @@ using Microsoft::WRL::ComPtr;
 using D2D1::ColorF;
 using Rect = D2D1_RECT_F;
 
+// Пробная сборка (build.ps1 -Lab): свои имена окон и мьютекса, чтобы жить рядом с рабочим Litt и не задевать его.
+// В обычную сборку не попадает.
+#ifdef LITT_LAB
+#define LITT_NAME(s) s L"Lab"
+#else
+#define LITT_NAME(s) s
+#endif
+
 // ---- Палитра. Текущие цвета темы: их ставит theme.cpp, наборы и правила там же ----
 namespace theme {
 inline ColorF bg{0x0b0c0d};       // фон острова и меню (panel)

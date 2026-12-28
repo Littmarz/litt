@@ -12,3 +12,4 @@ data/
 # Снимки для проверки
 *.png
 !preview.png
+build-lab/

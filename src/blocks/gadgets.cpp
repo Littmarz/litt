@@ -123,7 +123,7 @@ public:
         if (!host.cfg().devices || wnd_) return;
         static const ATOM cls = [] {
             WNDCLASSW c{};
-            c.lpfnWndProc = proc; c.hInstance = GetModuleHandleW(nullptr); c.lpszClassName = L"LittGadgets";
+            c.lpfnWndProc = proc; c.hInstance = GetModuleHandleW(nullptr); c.lpszClassName = LITT_NAME(L"LittGadgets");
             return RegisterClassW(&c);
         }();
         // Обычное скрытое окно, а не HWND_MESSAGE: сообщения о подключении устройств рассылаются только им.

@@ -20,8 +20,8 @@ constexpr UINT WM_POST = WM_APP + 1, WM_TRAY = WM_APP + 2, WM_BAR = WM_APP + 3, 
                WM_PIN = WM_APP + 5;                                // для проверок: держать раскрытым без мыши
 enum { T_TICK = 1, T_OPEN, T_CLOSE, T_TOAST, T_CHECK1, T_CHECK2, T_CHECK3 };
 enum : unsigned { S_FULLSCREEN = 1, S_HIDDEN = 2, S_DISPLAY = 4, S_LOCKED = 8 };
-const wchar_t* kClass = L"LittView";
-const wchar_t* kPadClass = L"LittPad";
+const wchar_t* kClass = LITT_NAME(L"LittView");
+const wchar_t* kPadClass = LITT_NAME(L"LittPad");
 // Вкладок не больше трёх: новое ищет место в этих или обходится без вкладки.
 struct Tab { const wchar_t *key, *page, *title; };
 const Tab kTabs[] = {{L"player", L"плеер", L"Плеер"}, {L"study", L"учёба", L"Учёба"}, {L"pocket", L"карман", L"Карман"}};
@@ -909,7 +909,7 @@ private:
         n.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
         n.uCallbackMessage = WM_TRAY;
         n.hIcon = (HICON)LoadImageW(inst_, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED);
-        wcscpy_s(n.szTip, L"Litt");
+        wcscpy_s(n.szTip, LITT_NAME(L"Litt"));
         Shell_NotifyIconW(op, &n);
     }
     LRESULT view(UINT m, WPARAM wp, LPARAM lp) {
@@ -1057,15 +1057,17 @@ int App::run(HINSTANCE inst, bool logOn) {
 }
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
-    CreateMutexW(nullptr, TRUE, L"LittSingle");
+    CreateMutexW(nullptr, TRUE, LITT_NAME(L"LittSingle"));
     const bool quit = wcsstr(cmd, L"--quit") != nullptr;
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         if (HWND h = FindWindowW(kClass, nullptr)) PostMessageW(h, quit ? WM_CLOSE : WM_SHOWUP, 0, 0);
         return 0;
     }
     if (quit) return 0;
+#ifndef LITT_LAB
     if (HWND old = FindWindowW(L"LittmarzIslandView", nullptr)) PostMessageW(old, WM_CLOSE, 0, 0);  // версия со старым именем
     migrateName();
+#endif
     CO_MTA_USAGE_COOKIE ck;
     CoIncrementMTAUsage(&ck);
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);

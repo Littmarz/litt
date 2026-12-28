@@ -32,7 +32,7 @@ public:
         if (!host.cfg().clips || wnd_) return;
         static const ATOM cls = [] {
             WNDCLASSW c{};
-            c.lpfnWndProc = proc; c.hInstance = GetModuleHandleW(nullptr); c.lpszClassName = L"LittClips";
+            c.lpfnWndProc = proc; c.hInstance = GetModuleHandleW(nullptr); c.lpszClassName = LITT_NAME(L"LittClips");
             return RegisterClassW(&c);
         }();
         wnd_ = CreateWindowExW(0, MAKEINTATOM(cls), L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr);
