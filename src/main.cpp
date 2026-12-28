@@ -18,7 +18,7 @@ constexpr float kPageH = 320, kSplit = 10;                          // пото�
 constexpr float kCanvasW = 480, kMargin = 26;                       // поле холста под тень и отскок
 constexpr UINT WM_POST = WM_APP + 1, WM_TRAY = WM_APP + 2, WM_BAR = WM_APP + 3, WM_SHOWUP = WM_APP + 4,
                WM_PIN = WM_APP + 5;                                // для проверок: держать раскрытым без мыши
-enum { T_TICK = 1, T_OPEN, T_CLOSE, T_TOAST, T_CHECK1, T_CHECK2, T_CHECK3 };
+enum { T_TICK = 1, T_OPEN, T_CLOSE, T_TOAST, T_CHECK1, T_CHECK2, T_CHECK3, T_DIAG };
 enum : unsigned { S_FULLSCREEN = 1, S_HIDDEN = 2, S_DISPLAY = 4, S_LOCKED = 8 };
 const wchar_t* kClass = LITT_NAME(L"LittView");
 const wchar_t* kPadClass = LITT_NAME(L"LittPad");
@@ -566,6 +566,9 @@ private:
             wchar_t cls[64] = L"";
             GetClassNameW(h, cls, 64);
             log(L"остров оказался под обычным окном %s, поднимаю", cls);
+#ifdef LITT_LAB
+            zlog(L"keepOnTop нашёл перекрытие");
+#endif
             SetWindowPos(pad_, top(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             SetWindowPos(view_, pad_, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);   // сразу под площадкой
             return;
@@ -939,6 +942,9 @@ private:
             }
             else if (wp == T_TOAST) { toastOn_ = false; relayout(); }
             else if (wp == T_CHECK1 || wp == T_CHECK2 || wp == T_CHECK3) checkFullscreen();
+#ifdef LITT_LAB
+            else if (wp >= T_DIAG && wp < T_DIAG + 3) zlog(L"через %d мс", wp == T_DIAG ? 50 : wp == T_DIAG + 1 ? 150 : 400);
+#endif
             return 0;
         case WM_TRAY:
             if (LOWORD(lp) == WM_RBUTTONUP) openMenu(nullptr, true);
@@ -979,7 +985,34 @@ private:
     static LRESULT CALLBACK padProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return self_ && self_->pad_ == h ? self_->pad(m, w, l) : DefWindowProcW(h, m, w, l);
     }
-    static void CALLBACK onForeground(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD) { self_->checkSoon(); }
+    static void CALLBACK onForeground(HWINEVENTHOOK, DWORD, HWND h, LONG, LONG, DWORD, DWORD) {
+#ifdef LITT_LAB
+        wchar_t cls[64] = L"";
+        GetClassNameW(h, cls, 64);
+        self_->zlog(L"событие: активно %s (событие о %p, сейчас %p)", cls, (void*)h, (void*)GetForegroundWindow());
+        for (int i = 0; i < 3; ++i) SetTimer(self_->view_, T_DIAG + i, i == 0 ? 50 : i == 1 ? 150 : 400, nullptr);
+#endif
+        self_->checkSoon();
+    }
+#ifdef LITT_LAB
+    // Диагностика пробной копии: что лежит выше острова прямо сейчас.
+    void zlog(const wchar_t* fmt, int arg) { wchar_t b[200]; swprintf_s(b, fmt, arg); zlog(b); }
+    void zlog(const wchar_t* fmt, const wchar_t* a, void* p, void* q) { wchar_t b[300]; swprintf_s(b, fmt, a, p, q); zlog(b); }
+    void zlog(const wchar_t* what) {
+        RECT me; GetWindowRect(pad_, &me);
+        std::wstring s;
+        int n = 0;
+        for (HWND h = GetWindow(view_, GW_HWNDPREV); h; h = GetWindow(h, GW_HWNDPREV)) {
+            ++n;
+            if (h == pad_ || !IsWindowVisible(h) || IsIconic(h) || GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOPMOST) continue;
+            RECT r, x;
+            if (!GetWindowRect(h, &r) || !IntersectRect(&x, &r, &me)) continue;
+            wchar_t cls[64] = L""; GetClassNameW(h, cls, 64);
+            s += L" "; s += cls;
+        }
+        log(L"[z] %s | остров topmost %d, выше %d окон, обычные поверх:%s", what, (GetWindowLongPtrW(view_, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0, n, s.empty() ? L" нет" : s.c_str());
+    }
+#endif
 };
 App* App::self_ = nullptr;
 
