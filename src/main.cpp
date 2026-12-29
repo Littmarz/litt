@@ -376,6 +376,10 @@ private:
         eachPanel([&](Block& b, Rect r) {
             const bool common = !*b.page();
             gfx_.dc()->SetTransform(common ? base : D2D1::Matrix3x2F::Translation(pageDir_ * 16 * (1 - pt), 0) * base);
+#ifdef LITT_LAB
+            static const std::wstring skip = [] { wchar_t v[256] = L""; GetEnvironmentVariableW(L"LITT_SKIP", v, 256); return L"," + std::wstring(v) + L","; }();
+            if (skip.find(L"," + b.name + L",") == std::wstring::npos)
+#endif
             b.drawPanel(r, common ? a : a * pt);
             if (common) return;
             if (b.section() && !first) gfx_.fill({r.left, r.top - 8, r.right, r.top - 7}, 0, theme::over(.07f * a * pt));
@@ -420,6 +424,10 @@ private:
             finish();
             return;
         }
+#ifdef LITT_LAB
+        static const bool noShadow = GetEnvironmentVariableW(L"LITT_NO_SHADOW", nullptr, 0) > 0;   // опыт: без тени
+        if (!noShadow)
+#endif
         for (int i = 0; i < 12; ++i) {          // мягкая тень
             const float k = 1 - i / 12.f;
             gfx_.stroke(inflate(r, i + .5f), rad + i, ColorF(0, 0, 0, (.07f + .10f * o_) * k * k), 1.4f);
@@ -449,6 +457,7 @@ private:
         std::vector<std::array<float, 4>> parts;   // раскладка, шаг, отрисовка, промахи - по кадрам
         double tl = 0, ts = 0;
         double present = 0;          // сумма Present за анимацию
+        double begin = 0;            // сумма ожидания буфера
         int misses = 0;              // промахи кэша раскладок за анимацию
         double inputAt = 0;          // когда пришёл ввод, ещё без ответа кадром
         const wchar_t* input = L"";
@@ -459,8 +468,10 @@ private:
     void mark(const wchar_t* what) { const double n = qms(); if (!perf_.inputAt || n - perf_.inputAt > 300) { perf_.inputAt = n; perf_.input = what; } }   // ввод без ответа кадром старше 300 мс не в счёт
     void perfFrame(double t0) {
         const double total = qms() - t0;
-        perf_.work.push_back((float)std::max(0.0, total - gfx_.presentMs));
-        perf_.parts.push_back({(float)perf_.tl, (float)perf_.ts, (float)std::max(0.0, total - gfx_.presentMs - perf_.tl - perf_.ts), (float)gfx_.misses});
+        const double wait = gfx_.presentMs + gfx_.beginMs;   // Present и ожидание буфера - это темп экрана, а не работа
+        perf_.work.push_back((float)std::max(0.0, total - wait));
+        perf_.parts.push_back({(float)perf_.tl, (float)perf_.ts, (float)std::max(0.0, total - wait - perf_.tl - perf_.ts), (float)gfx_.misses});
+        perf_.begin += gfx_.beginMs; gfx_.beginMs = 0;
         perf_.tl = perf_.ts = 0;
         perf_.present += gfx_.presentMs;
         perf_.misses += gfx_.misses;
@@ -480,11 +491,11 @@ private:
         std::vector<float> s = v;
         std::sort(s.begin(), s.end());
         const float p95 = s[std::min(s.size() - 1, (size_t)(s.size() * .95))], med = s[s.size() / 2];
-        log(L"[perf] анимация %zu кадров: работа медиана %.2f, p95 %.2f, макс %.2f мс; Present в среднем %.2f мс; промахов раскладок %d",
-            s.size(), med, p95, s.back(), perf_.present / s.size(), perf_.misses);
+        log(L"[perf] анимация %zu кадров: работа медиана %.2f, p95 %.2f, макс %.2f мс; Present в среднем %.2f мс (ожидание буфера %.2f); промахов раскладок %d; процессор на кадр %.2f мс",
+            s.size(), med, p95, s.back(), perf_.present / s.size(), perf_.begin / s.size(), perf_.misses, (cpuMs() - animCpu_) / s.size());
         const size_t i = std::max_element(v.begin(), v.end()) - v.begin();
         if (i < perf_.parts.size()) { auto& q = perf_.parts[i]; log(L"[perf]   худший кадр №%zu: раскладка %.2f, шаг %.2f, отрисовка %.2f мс, промахов %.0f", i + 1, q[0], q[1], q[2], q[3]); }
-        v.clear(); perf_.parts.clear(); perf_.present = 0; perf_.misses = 0;
+        v.clear(); perf_.parts.clear(); perf_.present = 0; perf_.begin = 0; perf_.misses = 0;
     }
     void perfWake(const MSG& m) {
         wchar_t k[64];

@@ -15,6 +15,7 @@ public:
     bool partialOk() const { return full_ >= 2; }        // оба буфера уже содержат целый кадр
 #ifdef LITT_LAB
     double presentMs = 0;                                // замеры пробной сборки: сколько ушло на Present
+    double beginMs = 0;                                  // и на ожидание свободного буфера в begin
     int misses = 0;                                      // сколько раз раскладку текста пришлось строить заново
 #endif
 
@@ -61,4 +62,6 @@ private:
     ComPtr<ID2D1SolidColorBrush> brush_;
     ComPtr<ID2D1StrokeStyle> round_;
     std::vector<Cached> cache_;
+    struct Glow { ComPtr<ID2D1Bitmap1> src; float w, h; ComPtr<ID2D1Bitmap> out; };   // подсветка обложки, уже с маской
+    std::vector<Glow> glows_;
 };

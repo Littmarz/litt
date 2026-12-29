@@ -55,12 +55,16 @@ bool Gfx::create(HWND hwnd, UINT w, UINT h, bool warp) {
 void Gfx::destroy() {
     full_ = 0;
     cache_.clear();
+    glows_.clear();
     round_.Reset(); brush_.Reset(); visual_.Reset(); target_.Reset(); comp_.Reset(); swap_.Reset();
     dw_.Reset(); dc_.Reset(); d2d_.Reset(); d3d_.Reset();
 }
 
 bool Gfx::begin(float scale, const Rect* part) {
     if (!dc_) return false;
+#ifdef LITT_LAB
+    LARGE_INTEGER qa, qb, qf; QueryPerformanceCounter(&qa); QueryPerformanceFrequency(&qf);
+#endif
     ComPtr<IDXGISurface> s;
     if (FAILED(swap_->GetBuffer(0, IID_PPV_ARGS(&s)))) return false;
     const float dpi = 96.f * scale;
@@ -69,6 +73,9 @@ bool Gfx::begin(float scale, const Rect* part) {
                                      D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), dpi, dpi);
     if (FAILED(dc_->CreateBitmapFromDxgiSurface(s.Get(), &p, &bmp))) return false;
     dc_->SetTarget(bmp.Get());
+#ifdef LITT_LAB
+    QueryPerformanceCounter(&qb); beginMs += (qb.QuadPart - qa.QuadPart) * 1000.0 / qf.QuadPart;
+#endif
     dc_->SetDpi(dpi, dpi);
     dc_->BeginDraw();
     dc_->SetTransform(D2D1::Matrix3x2F::Identity());
@@ -238,16 +245,35 @@ void Gfx::image(ID2D1Bitmap1* b, Rect r, float rad, float alpha) {
 
 void Gfx::glow(ID2D1Bitmap1* b, Rect r, float alpha) {
     if (!b || alpha <= 0.003f) return;
-    const D2D1_GRADIENT_STOP st[] = {{0.f, ColorF(0, 0, 0, alpha)}, {1.f, ColorF(0, 0, 0, 0.f)}};
-    ComPtr<ID2D1GradientStopCollection> col;
-    ComPtr<ID2D1RadialGradientBrush> mask;
-    if (FAILED(dc_->CreateGradientStopCollection(st, 2, &col))) return;
-    dc_->CreateRadialGradientBrush(D2D1::RadialGradientBrushProperties({r.left + height(r) * .35f, r.top + height(r) * .35f}, {0, 0},
-                                   width(r) * .85f, height(r) * .64f), col.Get(), &mask);
-    if (!mask) return;
-    dc_->PushLayer(D2D1::LayerParameters(r, nullptr, D2D1_ANTIALIAS_MODE_ALIASED, D2D1::Matrix3x2F::Identity(), 1.f, mask.Get()), nullptr);
-    dc_->DrawBitmap(b, r, 1.f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
-    dc_->PopLayer();
+#ifdef LITT_LAB
+    static const bool off = GetEnvironmentVariableW(L"LITT_NO_GLOW", nullptr, 0) > 0;   // опыт: без подсветки обложки
+    if (off) return;
+#endif
+    // Обложка с маской рисуется один раз на трек и размер, дальше в кадре - готовый битмап с нужной прозрачностью.
+    // Слой с маской на каждом кадре при программной отрисовке стоил ~1,2 мс процессора на кадр.
+    const float w = width(r), h = height(r);
+    auto it = std::find_if(glows_.begin(), glows_.end(), [&](const Glow& g) { return g.src.Get() == b && g.w == w && g.h == h; });
+    if (it == glows_.end()) {
+        Glow g{b, w, h, nullptr};
+        ComPtr<ID2D1BitmapRenderTarget> rt;
+        if (FAILED(dc_->CreateCompatibleRenderTarget({w, h}, &rt))) return;
+        const D2D1_GRADIENT_STOP st[] = {{0.f, ColorF(0, 0, 0, 1.f)}, {1.f, ColorF(0, 0, 0, 0.f)}};
+        ComPtr<ID2D1GradientStopCollection> col;
+        ComPtr<ID2D1RadialGradientBrush> mask;
+        if (FAILED(rt->CreateGradientStopCollection(st, 2, &col))) return;
+        rt->CreateRadialGradientBrush(D2D1::RadialGradientBrushProperties({h * .35f, h * .35f}, {0, 0}, w * .85f, h * .64f), col.Get(), &mask);
+        if (!mask) return;
+        rt->BeginDraw();
+        rt->Clear(ColorF(0, 0, 0, 0));
+        rt->PushLayer(D2D1::LayerParameters({0, 0, w, h}, nullptr, D2D1_ANTIALIAS_MODE_ALIASED, D2D1::Matrix3x2F::Identity(), 1.f, mask.Get()), nullptr);
+        rt->DrawBitmap(b, {0, 0, w, h}, 1.f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+        rt->PopLayer();
+        if (FAILED(rt->EndDraw()) || FAILED(rt->GetBitmap(&g.out))) return;
+        if (glows_.size() >= 2) glows_.erase(glows_.begin());   // нужны только старый и новый трек
+        glows_.push_back(std::move(g));
+        it = glows_.end() - 1;
+    }
+    dc_->DrawBitmap(it->out.Get(), r, alpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
 }
 
 void Gfx::pushClip(Rect r, float rad, float alpha) {
