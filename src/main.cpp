@@ -968,7 +968,7 @@ private:
         if (cfg_.theme != L"custom") return;
         Menu::Row own{L"Свои цвета"};
         const std::pair<const wchar_t*, ColorF theme::Palette::*> keys[] = {{L"Фон", &theme::Palette::panel}, {L"Текст", &theme::Palette::text},
-            {L"Тусклый", &theme::Palette::dim}, {L"Акцент", &theme::Palette::accent}, {L"Важное", &theme::Palette::warn}};
+            {L"Подписи", &theme::Palette::dim}, {L"Акцент", &theme::Palette::accent}, {L"Внимание", &theme::Palette::warn}};
         for (auto [t, f] : keys)
             own.picks.push_back({t, false, [this, f, t] { post([this, f, t] { pickColor(f, t); }); }, {cfg_.custom.*f}});
         m.rows.push_back(own);

@@ -9,10 +9,10 @@ bool Palette::operator==(const Palette& o) const {
 }
 
 const Preset presets[4] = {
-    {L"coffee", L"Кофе", {ColorF(0x191715), ColorF(0xefebe4), ColorF(0x9b948a), ColorF(0xefebe4), ColorF(0xd98a5b)}},
-    {L"latte", L"Латте", {ColorF(0xf1ebe2), ColorF(0x1f1a16), ColorF(0x736a60), ColorF(0x7a4f33), ColorF(0xa8481f)}},
-    {L"caramel", L"Карамель", {ColorF(0x211a15), ColorF(0xf3e9dc), ColorF(0xa8988a), ColorF(0xd9a066), ColorF(0xe07a4f)}},
-    {L"mint", L"Мята", {}},
+    {L"coffee", L"Тёмная", {ColorF(0x191715), ColorF(0xefebe4), ColorF(0x9b948a), ColorF(0xefebe4), ColorF(0xd98a5b)}},
+    {L"latte", L"Светлая", {ColorF(0xf1ebe2), ColorF(0x1f1a16), ColorF(0x736a60), ColorF(0xad4a0c), ColorF(0xb3261e)}},
+    {L"caramel", L"Оранжевая", {ColorF(0x211a15), ColorF(0xf3e9dc), ColorF(0xa8988a), ColorF(0xd9a066), ColorF(0xe07a4f)}},
+    {L"mint", L"Зелёная", {}},
 };
 
 const Preset* find(const std::wstring& key) {
