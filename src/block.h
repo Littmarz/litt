@@ -19,7 +19,7 @@ struct Host {
     virtual void animate() = 0;    // перерисовать и крутить кадры, пока step() возвращает true
     virtual void invalidate(Rect r) = 0;  // перерисовать один раз только этот кусочек (дешевле animate)
     virtual void relayout() = 0;   // изменились размеры блока или чипа
-    virtual void toast(float width, int ms, std::function<void(Rect, float alpha)> draw) = 0;  // ненадолго расширить остров
+    virtual void toast(float width, int ms, std::function<void(Rect, float alpha)> draw, bool tall = false) = 0;  // ненадолго расширить остров; tall - в две строки, как сообщение
     virtual void post(std::function<void()> fn) = 0;
     // Ввод текста. Пока он идёт (или блок отвечает busy()), остров держит фокус и не закрывается от ухода мыши.
     // Клик мимо закрывает остров, но текст остаётся черновиком: тот же блок с той же подсказкой продолжит с него.

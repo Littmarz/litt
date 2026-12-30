@@ -105,7 +105,6 @@ std::vector<Gadget> scan() {
     }
     // Подключённые наушники остаются и без заряда: о них бывает всплывашка, а в строке их не видно.
     std::erase_if(all, [](auto& g) { return !g.on || g.name.empty() || (g.pct < 0 && !g.audio); });
-    if (int m = vxeBattery(); m >= 0) all.push_back({L"vxe", L"Мышь", m, true, false});
     return all;
 }
 }
@@ -135,19 +134,21 @@ public:
             note_ = RegisterDeviceNotificationW(wnd_, &f, DEVICE_NOTIFY_WINDOW_HANDLE | DEVICE_NOTIFY_ALL_INTERFACE_CLASSES);
         }
         known_ = false;     // после запуска и сна - без всплывашек, просто запоминаем, что подключено
-        read();
+        read(); readMouse();
     }
     void stop() override {
         if (!wnd_) return;
         if (note_) UnregisterDeviceNotification(note_);
         note_ = nullptr;
         DestroyWindow(wnd_);
-        list_.clear();
+        list_.clear(); phones_.clear(); lost_.clear();
         low_.clear();
+        cardTill_ = 0;
         wnd_ = nullptr;
     }
     UINT tick(bool) override { return host.cfg().devices ? 180000 : 0; }
-    void onTick() override { read(); }
+    void onTick() override { read(); readMouse(); }
+    bool step(float dt) override { return GetTickCount64() < cardTill_ && approach(ring_, card_.pct < 0 ? 0 : card_.pct / 100.f, dt, 6); }
 
     // В раскрытом виде заряд стоит в верхней строке рядом с зарядом ноутбука, его рисует часовой блок через drawGadgets.
     float badges(Rect r, float a) {
@@ -205,62 +206,131 @@ private:
     std::map<std::wstring, Swap> swaps_;   // плавная смена процента у каждого устройства
     std::vector<Gadget> list_;
     bool known_ = false;
-    bool busy_ = false;
+    bool busy_ = false, again_ = false, mouseBusy_ = false;
+    std::vector<Gadget> phones_;            // то, что по Bluetooth; list_ - вместе с мышью
+    std::map<std::wstring, ULONGLONG> lost_;           // пропали, но пока не верим: при подключении связь моргает
+    int extra_ = 0;                         // сколько ещё раз спросить заряд: наушники сообщают его через несколько секунд
+    Gadget card_; float ring_ = 0; ULONGLONG cardTill_ = 0;     // карточка читает отсюда: заряд может прийти, пока она на экране
     Gadget mouse_;
     ULONGLONG mouseAt_ = 0;
 
     static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (auto* b = (GadgetsBlock*)GetWindowLongPtrW(h, GWLP_USERDATA)) {
-            if (m == WM_DEVICECHANGE && (w == DBT_DEVNODES_CHANGED || w == DBT_DEVICEARRIVAL || w == DBT_DEVICEREMOVECOMPLETE)) { SetTimer(h, 1, 2500, nullptr); return TRUE; }   // подождать, пока устройство договорится с системой
-            if (m == WM_TIMER) { KillTimer(h, 1); b->read(); return 0; }
+            // Событий при подключении десятки: первый взгляд через 0,6 с, мышь на приёмнике ждём подольше
+            if (m == WM_DEVICECHANGE && (w == DBT_DEVNODES_CHANGED || w == DBT_DEVICEARRIVAL || w == DBT_DEVICEREMOVECOMPLETE)) {
+                if (!b->soon_) b->look(600);
+                SetTimer(h, 2, 2500, nullptr);
+                return TRUE;
+            }
+            if (m == WM_TIMER) {
+                KillTimer(h, w);
+                if (w == 1) { b->soon_ = false; b->read(); } else { b->look(50); b->readMouse(); }
+                return 0;
+            }
         }
         return DefWindowProcW(h, m, w, l);
     }
-    // Наушники подключились или отключились: короткая всплывашка с названием и зарядом. В игре и во сне остров спит и молчит.
-    void tellPhones(const std::vector<Gadget>& now) {
-        if (!host.cfg().popups) return;
-        auto has = [](const std::vector<Gadget>& v, const Gadget& g) { return std::any_of(v.begin(), v.end(), [&](auto& x) { return x.mac == g.mac; }); };
-        for (auto& g : now) if (g.audio && !has(list_, g)) { popup(g, true); return; }
-        for (auto& g : list_) if (g.audio && !has(now, g)) { popup(g, false); return; }
+    bool soon_ = false;
+    void look(UINT ms) { if (wnd_) { soon_ = true; SetTimer(wnd_, 1, ms, nullptr); } }
+    static const Gadget* find(const std::vector<Gadget>& v, const std::wstring& mac) { for (auto& g : v) if (g.mac == mac) return &g; return nullptr; }
+    // Наушники подключились или отключились: карточка с названием и зарядом. В игре и во сне остров спит и молчит.
+    void take(std::vector<Gadget> now) {
+        for (auto& g : now) lost_.erase(g.mac);
+        if (known_) {
+            const ULONGLONG t = GetTickCount64();
+            for (auto& g : phones_) if (g.audio && !find(now, g.mac)) {
+                const ULONGLONG since = lost_.try_emplace(g.mac, t).first->second;
+                if (t - since < 1300) { now.push_back(g); look(1500); }        // первый раз не верим, спросим ещё
+                else { lost_.erase(g.mac); card(g, false); }
+            }
+            for (auto& g : now) if (g.audio && !find(phones_, g.mac)) { card(g, true); extra_ = 5; }
+        }
+        if (GetTickCount64() < cardTill_ && card_.on) if (auto* g = find(now, card_.mac); g && g->pct != card_.pct) { card_.pct = g->pct; host.relayout(); }
+        const bool wait = std::any_of(now.begin(), now.end(), [](auto& g) { return g.audio && g.pct < 0; });
+        if (extra_ > 0 && wait && !soon_) { --extra_; look(1500); }
+        known_ = true;
+        phones_ = std::move(now);
+        merge();
     }
-    void popup(const Gadget& d, bool on) {
+    void merge() {
+        // Уснувшая мышь не отвечает: ещё 10 минут показываем последний ответ, чтобы строка не мигала.
+        auto v = phones_;
+        if (mouseAt_ && GetTickCount64() - mouseAt_ < 600000) v.push_back(mouse_);
+        if (v.size() == list_.size() && std::equal(v.begin(), v.end(), list_.begin(), [](auto& a, auto& b) { return a.mac == b.mac && a.pct == b.pct && a.name == b.name; })) return;
+        list_ = std::move(v);
+        sortLow();
+        host.relayout();
+    }
+    void card(const Gadget& d, bool on) {
+        if (!host.cfg().popups) return;
         auto& g = host.gfx();
-        const std::wstring name = d.name, side = on ? (d.pct >= 0 ? std::to_wstring(d.pct) + L"%" : L"") : L"отключены";
-        const float w = std::clamp(g.textWidth(name, 12.5f, theme::ui, 600) + g.textWidth(side, 11.5f, theme::mono) + 70, 190.f, 330.f);
-        const int pct = d.pct;
-        host.toast(w, 2200, [this, name, side, on, pct](Rect r, float a) {
+        card_ = d; card_.on = on; ring_ = 0;
+        const int ms = on ? 4200 : 2400;
+        cardTill_ = GetTickCount64() + ms;
+        const float w = std::clamp(56 + std::max(g.textWidth(d.name, 13.5f, theme::ui, 600), 80.f) + (on ? 66 : 22), 230.f, 340.f);
+        host.toast(w, ms, [this, w, on](Rect r, float a) {
             auto& g = host.gfx();
-            const ColorF c = !on ? theme::dim : pct >= 0 && pct <= kLow ? theme::warn : theme::accent;
-            g.icon(Icon::Headphones, r.left + 18, (r.top + r.bottom) / 2, 15, fade(on ? theme::text : theme::dim, a));
-            r.left += 32; r.right -= 14;
-            const float sw = g.textWidth(side, 11.5f, theme::mono);
-            g.text(name, {r.left, r.top, r.right - sw - 8, r.bottom}, 12.5f, fade(on ? theme::text : theme::dim, a), Align::Left, theme::ui, 600);
-            g.text(side, r, 11.5f, fade(c, a), Align::Right, theme::mono);
-        });
+            const float cy = (r.top + r.bottom) / 2, l = r.left + 56;
+            const bool low = card_.pct >= 0 && card_.pct <= kLow;
+            g.circle(r.left + 30, cy, 15, fade(on ? theme::accent : theme::text, a * (on ? .16f : .08f)));
+            g.icon(Icon::Headphones, r.left + 30, cy, 17, fade(on ? theme::accent : theme::dim, a));
+            float e = r.left + w - 20;
+            if (on && card_.pct >= 0) {
+                const float x = r.left + w - 32;
+                g.ring(x, cy, 16, 0, 1, fade(theme::text, a * .12f), 2.5f);
+                g.ring(x, cy, 16, 0, ring_, fade(low ? theme::warn : theme::accent, a), 2.5f);
+                g.text(std::to_wstring(card_.pct), {x - 16, cy - 10, x + 16, cy + 10}, 12, fade(low ? theme::warn : theme::text, a), Align::Center, theme::mono);
+                e = x - 26;
+            }
+            g.text(card_.name, {l, cy - 19, e, cy + 1}, 13.5f, fade(on ? theme::text : theme::dim, a), Align::Left, theme::ui, 600);
+            g.text(!on ? L"Отключены" : low ? L"Скоро сядут" : L"Подключены", {l, cy + 1, e, cy + 20}, 12.5f, fade(low && on ? theme::warn : theme::dim, a));
+        }, true);
     }
     void read() {
-        if (busy_ || !host.cfg().devices) return;
+#ifdef LITT_LAB
+        if (fake_) return;
+#endif
+        if (!host.cfg().devices) return;
+        if (busy_) { again_ = true; return; }
         busy_ = true;
         if (!TrySubmitThreadpoolCallback([](PTP_CALLBACK_INSTANCE, void* c) {
             auto v = scan();
             ((Host*)c)->post([v = std::move(v)]() mutable {
                 if (!me) return;
                 me->busy_ = false;
-                // Уснувшая мышь не отвечает: ещё 10 минут показываем последний ответ, чтобы строка не мигала.
-                const ULONGLONG now = GetTickCount64();
-                auto mouse = std::find_if(v.begin(), v.end(), [](auto& g) { return g.mac == L"vxe"; });
-                if (mouse != v.end()) { me->mouse_ = *mouse; me->mouseAt_ = now; }
-                else if (me->mouseAt_ && now - me->mouseAt_ < 600000) v.push_back(me->mouse_);
-                const bool same = v.size() == me->list_.size() && std::equal(v.begin(), v.end(), me->list_.begin(), [](auto& a, auto& b) { return a.mac == b.mac && a.pct == b.pct && a.name == b.name; });
-                if (me->known_) me->tellPhones(v);
-                me->known_ = true;
-                if (same) return;
-                me->list_ = std::move(v);
-                me->sortLow();
-                me->host.relayout();
+                if (!me->wnd_) return;
+                me->take(std::move(v));
+                if (std::exchange(me->again_, false) && !me->soon_) me->look(300);
             });
         }, &host, nullptr)) busy_ = false;
     }
+    void readMouse() {                      // отдельно от наушников: мышь отвечает до пяти секунд
+        if (mouseBusy_ || !host.cfg().devices) return;
+        mouseBusy_ = true;
+        if (!TrySubmitThreadpoolCallback([](PTP_CALLBACK_INSTANCE, void* c) {
+            const int pct = vxeBattery();
+            ((Host*)c)->post([pct] {
+                if (!me) return;
+                me->mouseBusy_ = false;
+                if (!me->wnd_) return;
+                if (pct >= 0) { me->mouse_ = {L"vxe", L"Мышь", pct, true, false}; me->mouseAt_ = GetTickCount64(); }
+                me->merge();
+            });
+        }, &host, nullptr)) mouseBusy_ = false;
+    }
+#ifdef LITT_LAB
+public:
+    bool fake_ = false;                     // настоящих опросов больше не ждём
+    void lab(int what) {                    // 0 связь моргнула, 1 подключились без заряда, 2 заряд пришёл, 3 садятся, 4 отключились
+        std::vector<Gadget> v;
+        if (what && what != 4) v.push_back({L"5C5E0A10D956", L"Nothing Headphone (1)", what == 1 ? -1 : what == 2 ? 82 : 12, true, true});
+        known_ = fake_ = true;
+        take(std::move(v));
+    }
+#endif
 };
+#ifdef LITT_LAB
+void labPhones(int what) { if (GadgetsBlock::me) GadgetsBlock::me->lab(what); }
+#endif
 float drawGadgets(Rect r, float a) { return GadgetsBlock::me ? GadgetsBlock::me->badges(r, a) : 0; }
 REGISTER_BLOCK(gadgets, GadgetsBlock)

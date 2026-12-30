@@ -16,6 +16,9 @@
 
 std::map<std::wstring, BlockFactory>& blockRegistry() { static std::map<std::wstring, BlockFactory> r; return r; }
 
+#ifdef LITT_LAB
+void labPhones(int what);                // gadgets.cpp: выдуманные наушники
+#endif
 namespace {
 constexpr float kPanelW = 384, kPadX = 16, kPadY = 12, kGap = 4, kPillH = 32, kTabsH = 26;
 constexpr float kPageH = 320, kSplit = 10;                          // потолок высоты вкладки и черта между разделами
@@ -113,9 +116,9 @@ public:
         dirty_ = {std::min(dirty_.left, r.left), std::min(dirty_.top, r.top), std::max(dirty_.right, r.right), std::max(dirty_.bottom, r.bottom)};
     }
     void relayout() override { layoutDirty_ = true; moving_ = true; }
-    void toast(float w, int ms, std::function<void(Rect, float)> d) override {
+    void toast(float w, int ms, std::function<void(Rect, float)> d, bool tall) override {
         if (sleep_ || open_ || msgOn_) return;
-        toast_ = std::move(d); toastW_ = w; toastOn_ = true;
+        toast_ = std::move(d); toastW_ = w; toastTall_ = tall; toastOn_ = true;
         SetTimer(view_, T_TOAST, ms, nullptr);
         relayout();
     }
@@ -142,7 +145,7 @@ private:
     Spring w_, h_, y_;
     float o_ = 0;               // 0 свёрнут .. 1 раскрыт
     std::function<void(Rect, float)> toast_;
-    bool toastOn_ = false;
+    bool toastOn_ = false, toastTall_ = false;
     float toastW_ = 0, toastA_ = 0;
     // Сообщение от оболочки: показать, сжаться в кружок и отдать его каплей к часам. Саму каплю рисует оболочка.
     enum { NoMsg, Shown, Ball };
@@ -353,7 +356,7 @@ private:
         float cw = 20;
         for (auto& b : blocks_) if (onChip(b.get())) for (Side s : {Side::Left, Side::Center, Side::Right}) cw += b->chipWidth(s);
         cw = std::max(cw, 48.f);
-        const float tw = open_ ? kPanelW : msgOn_ == Shown ? msgW_ : msgOn_ == Ball ? kPillH : toastOn_ ? toastW_ : cw, th = open_ ? panelH_ : msgOn_ == Shown ? kMsgH : kPillH;
+        const float tw = open_ ? kPanelW : msgOn_ == Shown ? msgW_ : msgOn_ == Ball ? kPillH : toastOn_ ? toastW_ : cw, th = open_ ? panelH_ : msgOn_ == Shown || !msgOn_ && toastOn_ && toastTall_ ? kMsgH : kPillH;
         if (open_ && th < h_.target - 1 && tracking_) closeDelay_ = 2500;  // панель сжалась под курсором: не торопимся закрывать
         if (tw != w_.target || th != h_.target) { w_.target = tw; h_.target = th; movePad(); }
         moving_ = true;
@@ -555,7 +558,7 @@ private:
         const Rect line{r.left, r.top, r.right, r.top + kPillH};
         if (pa > .003f) drawPanel(pa);
         if (chips > .003f) drawChips(line, chips);
-        if (toast_ && ta > .003f) toast_(line, ta);
+        if (toast_ && ta > .003f) toast_(toastTall_ ? r : line, ta);
         if (ma > .003f) drawMsg(r, ma);
         gfx_.popClip();
         gfx_.stroke(inflate(r, -.5f), rad - .5f, theme::over(.085f));
@@ -1202,6 +1205,7 @@ private:
             if (wp == ABN_FULLSCREENAPP) checkSoon();
             return 0;
 #ifdef LITT_LAB
+        case WM_APP + 42: labPhones((int)wp); return 0;
         case WM_APP + 40: perfDump(); return 0;
         case WM_APP + 41: {              // меню в заданной точке; wp=1 - со строками предмета лаб, wp=2 - закрыть
             if (wp == 2) { popup_.close(); return 0; }
