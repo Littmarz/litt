@@ -188,6 +188,7 @@ private:
         Item* it = find(name);
         if (!it) return;
         Menu::Row n{L"Сколько лаб"};
+        n.glyph = glyph::hash; n.kind = Menu::Row::Grid;
         const size_t cur = it->st.size();
         for (size_t k = 1; k <= std::max<size_t>(16, cur); ++k)
             n.picks.push_back({std::to_wstring(k), k == cur, [this, name, k] { setCount(name, k); }});
@@ -195,12 +196,12 @@ private:
         rows.push_back(n);
         if (cur && it->st.find_first_not_of('2') != std::string::npos) {
             Menu::Row all{L"Отметить всё сданным"};
-            all.action = true;
+            all.action = true; all.glyph = glyph::done;
             all.act = [this, name] { if (Item* i = find(name)) { i->st.assign(i->st.size(), '2'); changed(); } };
             rows.push_back(all);
         }
         Menu::Row del{L"Убрать предмет из лаб"};
-        del.action = true;
+        del.action = del.danger = true; del.glyph = glyph::trash;
         del.act = [this, name] { std::erase_if(items_, [&](auto& i) { return i.name == name; }); changed(); };
         rows.push_back(del);
     }

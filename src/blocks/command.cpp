@@ -321,6 +321,7 @@ public:
     // Строка в общем меню: какое сочетание. Занятое помечено, чтобы было видно, почему не работает.
     void menuRows(std::vector<Menu::Row>& rows) override {
         Menu::Row r{L"Командная строка"};
+        r.glyph = glyph::prompt;
         for (auto* k : {L"Alt+Space", L"Ctrl+Alt+Space", L"Win+Alt+Space", L"Alt+`", L"Win+Alt+K"})
             r.picks.push_back({k, host.cfg().cmdKey == k, [this, k] { rebind(k); }});
         r.picks.push_back({L"Выключить", host.cfg().cmdKey.empty(), [this] { rebind(L""); }});

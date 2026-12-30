@@ -57,7 +57,7 @@ void Gfx::destroy() {
     cache_.clear();
     glows_.clear();
     round_.Reset(); brush_.Reset(); visual_.Reset(); target_.Reset(); comp_.Reset(); swap_.Reset();
-    dw_.Reset(); dc_.Reset(); d2d_.Reset(); d3d_.Reset();
+    paths_.clear(); dw_.Reset(); dc_.Reset(); d2d_.Reset(); d3d_.Reset();
 }
 
 bool Gfx::begin(float scale, const Rect* part) {
@@ -320,6 +320,76 @@ ComPtr<ID2D1Bitmap1> Gfx::bitmap(UINT w, UINT h, const void* px) {
 }
 
 // Иконки рисуются векторами в квадрате size x size, поэтому чёткие при любом DPI.
+// ---- Разбор строки SVG: ровно те команды, что есть в glyph.h ----
+static void svg(const char* s, ID2D1GeometrySink* k) {
+    float x = 0, y = 0, sx = 0, sy = 0, hx = 0, hy = 0;     // h - вторая опора прошлой кривой, для «s»
+    bool open = false;
+    char cmd = 0;
+    auto skip = [&] { while (*s == ' ' || *s == ',') ++s; };
+    auto num = [&] {            // «6-6» и «0 0 1 20» - числа могут идти без пробела
+        skip();
+        float sign = 1, v = 0, f = .1f;
+        if (*s == '-') { sign = -1; ++s; }
+        while (*s >= '0' && *s <= '9') v = v * 10 + (*s++ - '0');
+        if (*s == '.') for (++s; *s >= '0' && *s <= '9'; f *= .1f) v += (*s++ - '0') * f;
+        return v * sign;
+    };
+    auto start = [&] { if (!open) { k->BeginFigure({x, y}, D2D1_FIGURE_BEGIN_FILLED); sx = x; sy = y; open = true; } };
+    for (skip(); *s; skip()) {
+        if ((*s >= 'a' && *s <= 'z') || (*s >= 'A' && *s <= 'Z')) cmd = *s++;
+        const bool rel = cmd >= 'a';
+        const float ox = rel ? x : 0, oy = rel ? y : 0;
+        switch (cmd | 32) {
+        case 'm':
+            if (open) { k->EndFigure(D2D1_FIGURE_END_OPEN); open = false; }
+            x = ox + num(); y = oy + num();
+            cmd = rel ? 'l' : 'L';
+            break;
+        case 'l': start(); x = ox + num(); y = oy + num(); k->AddLine({x, y}); break;
+        case 'h': start(); x = ox + num(); k->AddLine({x, y}); break;
+        case 'v': start(); y = oy + num(); k->AddLine({x, y}); break;
+        case 'a': {
+            start();
+            const float rx = num(), ry = num(), rot = num();
+            const bool big = num() != 0, cw = num() != 0;
+            x = ox + num(); y = oy + num();
+            k->AddArc({{x, y}, {rx, ry}, rot, cw ? D2D1_SWEEP_DIRECTION_CLOCKWISE : D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE, big ? D2D1_ARC_SIZE_LARGE : D2D1_ARC_SIZE_SMALL});
+            break;
+        }
+        case 'c': case 's': {
+            start();
+            D2D1_POINT_2F a{2 * x - hx, 2 * y - hy}, b;
+            if ((cmd | 32) == 'c') { a.x = ox + num(); a.y = oy + num(); }
+            b.x = ox + num(); b.y = oy + num();
+            x = ox + num(); y = oy + num();
+            k->AddBezier({a, b, {x, y}});
+            hx = b.x; hy = b.y;
+            break;
+        }
+        case 'z': if (open) { k->EndFigure(D2D1_FIGURE_END_CLOSED); open = false; } x = sx; y = sy; break;
+        default: if (open) k->EndFigure(D2D1_FIGURE_END_OPEN); return;
+        }
+        if ((cmd | 32) != 'c' && (cmd | 32) != 's') { hx = x; hy = y; }
+    }
+    if (open) k->EndFigure(D2D1_FIGURE_END_OPEN);
+}
+
+void Gfx::icon(const char* path, float cx, float cy, float size, ColorF c, float w) {
+    if (c.a <= .003f) return;
+    auto& g = paths_[path];
+    if (!g) {
+        ComPtr<ID2D1GeometrySink> s;
+        if (FAILED(d2d_->CreatePathGeometry(&g)) || FAILED(g->Open(&s))) { g.Reset(); return; }
+        svg(path, s.Get());
+        s->Close();
+    }
+    D2D1_MATRIX_3X2_F was;
+    dc_->GetTransform(&was);
+    const float u = size / 24;
+    dc_->SetTransform(D2D1::Matrix3x2F(u, 0, 0, u, cx - size / 2, cy - size / 2) * *(D2D1::Matrix3x2F*)&was);
+    dc_->DrawGeometry(g.Get(), brush(c), w, round_.Get());
+    dc_->SetTransform(was);
+}
 void Gfx::icon(Icon i, float cx, float cy, float size, ColorF c) {
     if (c.a <= 0.003f) return;
     const float u = size / 24.f;  // сетка 24x24, центр в (12,12)

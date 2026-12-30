@@ -31,6 +31,7 @@ public:
     void circle(float x, float y, float r, ColorF c);
     void ring(float x, float y, float r, float from, float to, ColorF c, float w);  // доли оборота 0..1
     void icon(Icon i, float cx, float cy, float size, ColorF c);
+    void icon(const char* path, float cx, float cy, float size, ColorF c, float w = 1.7f);   // контурный, из glyph.h
     void image(ID2D1Bitmap1* b, Rect r, float radius, float alpha);
     void glow(ID2D1Bitmap1* b, Rect r, float alpha);     // размытая подсветка с растворением вниз и вбок
     void pushClip(Rect r, float radius, float alpha = 1.f);
@@ -62,6 +63,7 @@ private:
     ComPtr<ID2D1SolidColorBrush> brush_;
     ComPtr<ID2D1StrokeStyle> round_;
     std::vector<Cached> cache_;
+    std::map<const char*, ComPtr<ID2D1PathGeometry>> paths_;
     struct Glow { ComPtr<ID2D1Bitmap1> src; float w, h; ComPtr<ID2D1Bitmap> out; };   // подсветка обложки, уже с маской
     std::vector<Glow> glows_;
 };

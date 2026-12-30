@@ -1002,7 +1002,7 @@ private:
     void openMenu(const Zone* on, bool tray) {
         if (popup_.shown()) { popup_.close(); return; }
         std::vector<Menu::Row> extra;        // строки того, по чему кликнули: «Убрать из приложений», настройки предмета в лабах
-        if (on && on->menuClick) { Menu::Row r; r.title = on->menu; r.action = true; r.act = on->menuClick; extra.push_back(r); }
+        if (on && on->menuClick) { Menu::Row r; r.title = on->menu; r.action = r.danger = true; r.glyph = glyph::trash; r.act = on->menuClick; extra.push_back(r); }
         if (on && on->menuRows) on->menuRows(extra);
         KillTimer(view_, T_OPEN);
         POINT p; GetCursorPos(&p);
@@ -1027,7 +1027,7 @@ private:
         if (!sleep_) relayout();
         if (what == Redo::Full) { full_ = nullptr; asking_ = false; checkFullscreen(); }
     }
-    void flip(Menu& m, const wchar_t* title, bool& v, Redo what) { m.rows.push_back({title, v, [this, &v, what] { v = !v; change(what); }}); }
+    void flip(Menu::Row& r, const char* icon, const wchar_t* title, bool& v, Redo what) { r.picks.push_back({title, v, [this, &v, what] { v = !v; change(what); }, {}, icon, true}); }
     struct Screen { std::wstring first, second; bool main; };
     static std::vector<Screen> monitors() {   // имя и размер
         std::vector<Screen> v;
@@ -1042,42 +1042,59 @@ private:
     }
     void fillMenu(Menu& m, const std::vector<Menu::Row>& extra) {
         m.rows.clear();
+        m.title = L"Остров";
+        Menu::Row line; line.kind = Menu::Row::Line;
         for (auto& x : extra) m.rows.push_back(x);
-        flip(m, L"Раскрывать при наведении", cfg_.hover, Redo::Nothing);
-        flip(m, L"Время, пара и трек вместе", cfg_.chipAll, Redo::Blocks);
-        flip(m, L"Заряд устройств", cfg_.devices, Redo::Blocks);
-        flip(m, L"Всплывашки", cfg_.popups, Redo::Nothing);
-        flip(m, L"Приложения", cfg_.apps, Redo::Blocks);
-        flip(m, L"Живой эквалайзер", cfg_.bars, Redo::Nothing);
-        flip(m, L"Помнить скопированное", cfg_.clips, Redo::Blocks);
-        flip(m, L"Прятаться в полном экране", cfg_.hideFullscreen, Redo::Full);
-        flip(m, L"Оставаться поверх видео", cfg_.overVideo, Redo::Full);
-        m.rows.push_back({L"Запускать вместе с Windows", autostartEnabled(), [this] { setAutostart(!autostartEnabled()); }});
-        Menu::Row tabs{L"Вкладки"}, size{L"Размер"}, mon{L"Монитор"}, play{L"Плеер"};
-        for (auto [k, t] : {std::pair{L"yandex", L"Только ЯМ"}, {L"music", L"Музыка главнее"}, {L"any", L"Кто играет"}}) {
-            play.picks.push_back({t, cfg_.players == k, [this, k] { cfg_.players = k; change(Redo::Blocks); }});
-            if (cfg_.players == k) play.side = k == std::wstring(L"yandex") ? L"ЯМ" : k == std::wstring(L"music") ? L"музыка" : L"любой";
-        }
-        for (auto& t : kTabs)
-            tabs.picks.push_back({t.page, !tabOff(t.page), [this, k = std::wstring(t.key)] { if (!std::erase(cfg_.tabs, k)) cfg_.tabs.push_back(k); change(Redo::Blocks); }});
-        for (int s : {85, 100, 115, 130, 150})
-            size.picks.push_back({std::to_wstring(s) + L"%", cfg_.scale == s, [this, s] { cfg_.scale = s; change(Redo::Place); }});
-        tabs.side = std::to_wstring(cfg_.tabs.size()) + L" из " + std::to_wstring(ARRAYSIZE(kTabs));
-        size.side = std::to_wstring(cfg_.scale) + L"%";
-        m.rows.push_back(play); m.rows.push_back(tabs); m.rows.push_back(size);
+        if (!extra.empty()) m.rows.push_back(line);
+
         themeRows(m);
-        m.rows.push_back({L"Цвет под окно", cfg_.adapt, [this] { cfg_.adapt = !cfg_.adapt; setAdapt(); }});
-        for (auto& b : blocks_) b->menuRows(m.rows);
+        Menu::Row adapt{L"Цвет под окно", cfg_.adapt, [this] { cfg_.adapt = !cfg_.adapt; setAdapt(); }};
+        adapt.glyph = glyph::frame;
+        m.rows.push_back(adapt);
+        Menu::Row size{L"Размер"}, mon{L"Монитор"}, live{L"Поведение"}, what{L"Что показывать"}, tabs{L"Вкладки"}, play{L"Плеер"};
+        size.glyph = glyph::size; size.kind = Menu::Row::Seg;
+        for (int s : {85, 100, 115, 130, 150})
+            size.picks.push_back({std::to_wstring(s), cfg_.scale == s, [this, s] { cfg_.scale = s; change(Redo::Place); }});
+        m.rows.push_back(size);
         if (const auto v = monitors(); v.size() > 1) {
+            mon.glyph = glyph::screens;
             for (size_t i = 0; i < v.size() && i < 3; ++i)
                 mon.picks.push_back({v[i].second, cfg_.monitor == v[i].first || (cfg_.monitor.empty() && v[i].main), [this, n = v[i].first] { cfg_.monitor = n; change(Redo::Place); }});
             for (auto& p : mon.picks) if (p.on) mon.side = p.text;
             m.rows.push_back(mon);
         }
-        m.foot = {{L"litt.ini", false, [this] { ShellExecuteW(nullptr, L"open", cfg_.path.c_str(), nullptr, nullptr, SW_SHOWNORMAL); }},
-                    {L"перечитать", false, [this] { reload(); }},
-                    {sleep_ & S_HIDDEN ? L"показать" : L"скрыть", false, [this] { setSleep(S_HIDDEN, !(sleep_ & S_HIDDEN)); }},
-                    {L"выход", false, [this] { DestroyWindow(view_); }}};
+        m.rows.push_back(line);
+
+        live.glyph = glyph::gear;
+        flip(live, glyph::cursor, L"Раскрывать при наведении", cfg_.hover, Redo::Nothing);
+        flip(live, glyph::expand, L"Прятаться в полном экране", cfg_.hideFullscreen, Redo::Full);
+        flip(live, glyph::film, L"Оставаться поверх видео", cfg_.overVideo, Redo::Full);
+        live.picks.push_back({L"Запускать с Windows", autostartEnabled(), [this] { setAutostart(!autostartEnabled()); }, {}, glyph::windows, true});
+        what.glyph = glyph::layers;
+        flip(what, glyph::clock, L"Время, пара и трек вместе", cfg_.chipAll, Redo::Blocks);
+        flip(what, glyph::battery, L"Заряд устройств", cfg_.devices, Redo::Blocks);
+        flip(what, glyph::bell, L"Всплывашки", cfg_.popups, Redo::Nothing);
+        flip(what, glyph::grid, L"Приложения", cfg_.apps, Redo::Blocks);
+        flip(what, glyph::bars, L"Живой эквалайзер", cfg_.bars, Redo::Nothing);
+        flip(what, glyph::clip, L"Помнить скопированное", cfg_.clips, Redo::Blocks);
+        tabs.glyph = glyph::tabs;
+        const char* pic[] = {glyph::music, glyph::book, glyph::pocket};
+        for (auto& t : kTabs)
+            tabs.picks.push_back({t.title, !tabOff(t.page), [this, k = std::wstring(t.key)] { if (!std::erase(cfg_.tabs, k)) cfg_.tabs.push_back(k); change(Redo::Blocks); }, {}, pic[&t - kTabs], true});
+        tabs.side = std::to_wstring(cfg_.tabs.size()) + L" из " + std::to_wstring(ARRAYSIZE(kTabs));
+        play.glyph = glyph::music;
+        for (auto [k, t] : {std::pair{L"yandex", L"Только ЯМ"}, {L"music", L"Музыка главнее"}, {L"any", L"Кто играет"}}) {
+            play.picks.push_back({t, cfg_.players == k, [this, k] { cfg_.players = k; change(Redo::Blocks); }});
+            if (cfg_.players == k) play.side = k == std::wstring(L"yandex") ? L"ЯМ" : k == std::wstring(L"music") ? L"музыка" : L"любой";
+        }
+        for (auto* r : {&live, &what, &tabs, &play}) m.rows.push_back(*r);
+        for (auto& b : blocks_) b->menuRows(m.rows);
+
+        const bool off = sleep_ & S_HIDDEN;
+        m.foot = {{L"litt.ini", false, [this] { ShellExecuteW(nullptr, L"open", cfg_.path.c_str(), nullptr, nullptr, SW_SHOWNORMAL); }, {}, glyph::file},
+                    {L"Перечитать", false, [this] { reload(); }, {}, glyph::again},
+                    {off ? L"Показать" : L"Скрыть", false, [this] { setSleep(S_HIDDEN, !(sleep_ & S_HIDDEN)); }, {}, off ? glyph::eye : glyph::hide},
+                    {L"Выход", false, [this] { DestroyWindow(view_); }, {}, glyph::power}};
     }
 
     // ---------- тема ----------
@@ -1100,9 +1117,12 @@ private:
         pick(L"Как в системе", L"auto", has ? std::vector<ColorF>{shared.panel, shared.accent} : std::vector<ColorF>{});
         for (auto& p : theme::presets) pick(p.name, p.key, {p.p.panel, p.p.accent});
         pick(L"Свои цвета", L"custom", {cfg_.custom.panel, cfg_.custom.accent});
+        row.glyph = glyph::drop;
+        row.dots = {theme::target().panel, theme::target().accent};
         m.rows.push_back(row);
         if (cfg_.theme != L"custom") return;
         Menu::Row own{L"Свои цвета"};
+        own.glyph = glyph::gear;
         const std::pair<const wchar_t*, ColorF theme::Palette::*> keys[] = {{L"Фон", &theme::Palette::panel}, {L"Текст", &theme::Palette::text},
             {L"Подписи", &theme::Palette::dim}, {L"Акцент", &theme::Palette::accent}, {L"Внимание", &theme::Palette::warn}};
         for (auto [t, f] : keys)
@@ -1183,6 +1203,20 @@ private:
             return 0;
 #ifdef LITT_LAB
         case WM_APP + 40: perfDump(); return 0;
+        case WM_APP + 41: {              // меню в заданной точке; wp=1 - со строками предмета лаб, wp=2 - закрыть
+            if (wp == 2) { popup_.close(); return 0; }
+            std::vector<Menu::Row> x;
+            if (wp == 1) {
+                Menu::Row n{L"Сколько лаб"}, all{L"Отметить всё сданным"}, del{L"Убрать предмет из лаб"};
+                n.glyph = glyph::hash; n.kind = Menu::Row::Grid; n.side = L"6";
+                for (int k = 1; k <= 16; ++k) n.picks.push_back({std::to_wstring(k), k == 6, [] {}});
+                all.action = true; all.glyph = glyph::done; all.act = [] {};
+                del.action = del.danger = true; del.glyph = glyph::trash; del.act = [] {};
+                x = {n, all, del};
+            }
+            popup_.open({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)}, scale_, !cfg_.gpu, [this, x](Menu& q) { fillMenu(q, x); }, [] {});
+            return 0;
+        }
 #endif
         case WM_PIN:
 #ifdef LITT_LAB

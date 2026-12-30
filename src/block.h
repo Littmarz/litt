@@ -3,6 +3,7 @@
 #pragma once
 #include "common.h"
 #include "gfx.h"
+#include "glyph.h"
 #include "settings.h"
 #include <map>
 
@@ -44,7 +45,14 @@ struct Host {
 // Область, реагирующая на мышь. hover и press (0..1) анимируются сами.
 // Строки всплывающего меню (само меню - menu.h).
 struct Menu {
-    struct Pick { std::wstring text; bool on = false; std::function<void()> act; std::vector<ColorF> dots; };   // dots - образец цвета: фон и акцент
+    struct Pick {
+        std::wstring text;
+        bool on = false;
+        std::function<void()> act;
+        std::vector<ColorF> dots;    // образец цвета: фон и акцент
+        const char* glyph = nullptr;
+        bool toggle = false;         // переключатель, а не выбор одного из списка
+    };
     struct Row {
         std::wstring title;
         bool on = false;
@@ -52,7 +60,12 @@ struct Menu {
         std::vector<Pick> picks;     // если не пусто - варианты во всплывающем подменю
         std::wstring side;           // что выбрано сейчас, рядом со стрелкой
         bool action = false;         // просто нажать, без переключателя
+        const char* glyph = nullptr;
+        enum Kind { Item, Line, Seg, Grid } kind = Item;   // черта; варианты прямо в строке; подменю клетками
+        std::vector<ColorF> dots;    // образец вместо значка
+        bool danger = false;         // удаление: цвет предупреждения
     };
+    std::wstring title;
     std::vector<Row> rows;
     std::vector<Pick> foot;
 };
