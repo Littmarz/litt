@@ -22,6 +22,7 @@ struct Settings {
     std::wstring cmdKey = L"Alt+Space";  // командная строка, пусто - без неё
     std::wstring noteKey = L"Win+Alt+N";  // сочетание для новой заметки, пусто - без него
     bool clips = true;        // помнить скопированное
+    bool adapt = false;       // цвет развёрнутого окна вместо фона темы
     bool overVideo = true;    // поверх полноэкранного видео остаётся свёрнутый вид
     std::wstring source;      // откуда расписание: istu, адрес сайта РУЗ, ical или own (своё); пусто - не выбрано
     std::wstring calendar;    // ссылка на календарь для ical

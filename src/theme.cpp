@@ -109,6 +109,22 @@ static void apply(const Palette& p) {
     card = mix(bg, text, .08f);
 }
 
+// Те же правила, что у полосы оболочки (look::merged): сначала цвета самой темы, чистые чёрный и белый - на крайний случай.
+Palette merged(const Palette& t, UINT32 rgb) {
+    const ColorF panel(rgb), white(1, 1, 1), black(0, 0, 0);
+    const auto clean = [&] { return contrast(white, panel) >= contrast(black, panel) ? white : black; };
+    Palette p = t;
+    p.panel = panel;
+    if (contrast(p.text, panel) < 4.5f && contrast(t.panel, panel) > contrast(p.text, panel)) p.text = t.panel;
+    if (contrast(p.text, panel) < 4.5f) p.text = contrast(white, panel) >= 4.2f ? white : clean();
+    const bool other = p.text.r != t.text.r || p.text.g != t.text.g || p.text.b != t.text.b;
+    if (other || contrast(t.dim, panel) < 3.5f) for (float k = .45f; k > 0 && contrast(p.dim = mix(p.text, panel, k), panel) < 3.5f; k -= .1f) {}
+    const bool plain = t.accent.r == t.text.r && t.accent.g == t.text.g && t.accent.b == t.text.b;     // акцент той же краски, что и текст: меняются вместе
+    if (plain || contrast(t.accent, panel) < 3) p.accent = p.text;
+    for (float k = .2f; contrast(p.warn, panel) < 3 && k <= 1; k += .2f) p.warn = mix(t.warn, p.text, k);
+    return p;
+}
+
 static Palette from_, to_;
 static float t_ = 1;
 

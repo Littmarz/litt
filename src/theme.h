@@ -20,6 +20,7 @@ std::wstring hex(const ColorF& c);
 
 // mode: auto, имя набора или custom. custom - свои цвета.
 Palette resolve(const std::wstring& mode, const Palette& custom);
+Palette merged(const Palette& t, UINT32 panel);     // та же тема на чужом фоне: всё остаётся читаемым
 void set(const Palette& p, bool animate);          // сразу или плавно
 const Palette& target();
 bool step(float dt);                                // true, пока идёт переход

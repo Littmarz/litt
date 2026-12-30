@@ -1,4 +1,7 @@
 // Остров: окна, цикл кадров, сон, трей. Содержимое живёт в blocks/.
+#include "link.h"
+#include "backdrop.h"
+#include <thread>
 #include "block.h"
 #include "fullscreen.h"
 #include "media.h"
@@ -19,7 +22,7 @@ constexpr float kPageH = 320, kSplit = 10;                          // пото�
 constexpr float kCanvasW = 480, kMargin = 26;                       // поле холста под тень и отскок
 constexpr UINT WM_POST = WM_APP + 1, WM_TRAY = WM_APP + 2, WM_BAR = WM_APP + 3, WM_SHOWUP = WM_APP + 4,
                WM_PIN = WM_APP + 5;                                // для проверок: держать раскрытым без мыши
-enum { T_TICK = 1, T_OPEN, T_CLOSE, T_TOAST, T_CHECK1, T_CHECK2, T_CHECK3, T_DIAG };
+enum { T_TICK = 1, T_OPEN, T_CLOSE, T_TOAST, T_CHECK1, T_CHECK2, T_CHECK3, T_MSG, T_BACK, T_DIAG };
 enum : unsigned { S_FULLSCREEN = 1, S_HIDDEN = 2, S_DISPLAY = 4, S_LOCKED = 8 };
 const wchar_t* kClass = LITT_NAME(L"LittView");
 const wchar_t* kPadClass = LITT_NAME(L"LittPad");
@@ -111,7 +114,7 @@ public:
     }
     void relayout() override { layoutDirty_ = true; moving_ = true; }
     void toast(float w, int ms, std::function<void(Rect, float)> d) override {
-        if (sleep_ || open_) return;
+        if (sleep_ || open_ || msgOn_) return;
         toast_ = std::move(d); toastW_ = w; toastOn_ = true;
         SetTimer(view_, T_TOAST, ms, nullptr);
         relayout();
@@ -141,6 +144,13 @@ private:
     std::function<void(Rect, float)> toast_;
     bool toastOn_ = false;
     float toastW_ = 0, toastA_ = 0;
+    // Сообщение от оболочки: показать, сжаться в кружок и отдать его каплей к часам. Саму каплю рисует оболочка.
+    enum { NoMsg, Shown, Ball };
+    int msgOn_ = NoMsg;
+    link_::Message msg_;
+    HWND msgFrom_ = nullptr;
+    ComPtr<ID2D1Bitmap1> msgIcon_;
+    float msgW_ = 0, msgA_ = 0, ball_ = 0;
     unsigned sleep_ = 0;
     Zone* drag_ = nullptr;
     std::vector<std::wstring> pages_;   // вкладки раскрытого вида
@@ -343,10 +353,113 @@ private:
         float cw = 20;
         for (auto& b : blocks_) if (onChip(b.get())) for (Side s : {Side::Left, Side::Center, Side::Right}) cw += b->chipWidth(s);
         cw = std::max(cw, 48.f);
-        const float tw = open_ ? kPanelW : toastOn_ ? toastW_ : cw, th = open_ ? panelH_ : kPillH;
+        const float tw = open_ ? kPanelW : msgOn_ == Shown ? msgW_ : msgOn_ == Ball ? kPillH : toastOn_ ? toastW_ : cw, th = open_ ? panelH_ : msgOn_ == Shown ? kMsgH : kPillH;
         if (open_ && th < h_.target - 1 && tracking_) closeDelay_ = 2500;  // панель сжалась под курсором: не торопимся закрывать
         if (tw != w_.target || th != h_.target) { w_.target = tw; h_.target = th; movePad(); }
         moving_ = true;
+    }
+
+    // ---------- цвет под окно ----------
+    // Развёрнутое окно красит остров в свой цвет, как полосу оболочки. Читаем, только когда сменилось окно, его размер или заголовок.
+    HWINEVENTHOOK sizeHook_ = nullptr;
+    DWORD sizeTid_ = 0;
+    HWND front_ = nullptr, backOf_ = nullptr;
+    bool zoomed_ = false, tinted_ = false, reading_ = false;
+    UINT32 back_ = 0;
+    ULONGLONG backAt_ = 0;
+    void backLater(UINT ms) { if (cfg_.adapt && !sleep_) SetTimer(view_, T_BACK, ms, nullptr); }
+    void watchFront() {                      // разворачивание видно только по движению окна: слушаем поток активного
+        const HWND f = cfg_.adapt ? GetForegroundWindow() : nullptr;
+        DWORD pid = 0;
+        DWORD tid = f ? GetWindowThreadProcessId(f, &pid) : 0;
+        if (pid == GetCurrentProcessId()) return;
+        front_ = f; zoomed_ = f && IsZoomed(f);
+        if (tid == sizeTid_) return;
+        if (sizeHook_) UnhookWinEvent(sizeHook_);
+        sizeTid_ = tid;
+        sizeHook_ = !tid ? nullptr : SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_NAMECHANGE, nullptr, [](HWINEVENTHOOK, DWORD e, HWND h, LONG obj, LONG, DWORD, DWORD) {
+            if (obj != OBJID_WINDOW || h != self_->front_) return;
+            if (e == EVENT_OBJECT_NAMECHANGE) {          // другая вкладка браузера; бегущий заголовок чаще раза в три секунды читать не заставит
+                const ULONGLONG gone = GetTickCount64() - self_->backAt_;
+                if (self_->zoomed_) self_->backLater(gone < 3000 ? (UINT)(3100 - gone) : 500);
+            } else if (const bool z = IsZoomed(h) && !IsIconic(h); z != self_->zoomed_) { self_->zoomed_ = z; self_->backLater(z ? 380 : 30); }
+        }, pid, tid, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+    }
+    void readBack() {
+        if (!cfg_.adapt || sleep_) return;
+        if (reading_) { backLater(200); return; }
+        reading_ = true;
+        backAt_ = GetTickCount64();
+        const int x = px_ + (int)(kCanvasW / 2 * scale_), y = py_ + (int)((cfg_.top + kPillH / 2) * scale_);
+        std::thread([this, mon = mon_, x, y, k = scale_] {
+            const auto r = backdrop::read(mon, x, y, k);
+            post([this, r] {
+                reading_ = false;
+                if (!cfg_.adapt || sleep_) return;
+                log(L"фон: %d %06x", (int)r.got, r.color);
+                if (r.got == backdrop::Got::Hidden && r.window == backOf_) return;      // закрыли на минуту: прежний цвет верен
+                const bool on = r.got == backdrop::Got::Ok;
+                backOf_ = on ? r.window : nullptr;
+                if (on == tinted_ && (!on || r.color == back_)) return;
+                tinted_ = on; back_ = r.color;
+                applyTheme(true);
+            });
+        }).detach();
+    }
+    void setAdapt() {
+        cfg_.save();
+        watchFront();
+        if (cfg_.adapt) { readBack(); return; }
+        KillTimer(view_, T_BACK);
+        tinted_ = false; backOf_ = nullptr;
+        applyTheme(true);
+    }
+
+    // ---------- сообщение ----------
+    static constexpr float kMsgH = 60;
+    bool takeMsg(HWND from, const COPYDATASTRUCT* c) {
+        link_::Message m;
+        if (sleep_ || open_ || video_ || menu_ || msgOn_ == Ball || !cfg_.popups || !IsWindow(from) || !link_::unpack(c, m)) return false;
+        endMsg(true);
+        msg_ = std::move(m); msgFrom_ = from; msgIcon_.Reset();
+        const float text = std::max(gfx_.textWidth(msg_.title, 13.5f, theme::ui, 600) + 14 + gfx_.textWidth(msg_.app, 11.5f), gfx_.textWidth(msg_.text, 12.5f));
+        msgW_ = std::clamp(56 + text + 22, 230.f, kPanelW);
+        msgOn_ = Shown; ball_ = 0; toastOn_ = false;
+        KillTimer(view_, T_TOAST); KillTimer(view_, T_OPEN);
+        SetTimer(view_, T_MSG, 3800, nullptr);
+        keepOnTop();
+        relayout();
+        PostMessageW(view_, WM_NULL, 0, 0);      // WM_COPYDATA разбирается внутри GetMessage, сам он от этого не возвращается
+        return true;
+    }
+    void endMsg(bool tell) {                 // показ кончился без капли
+        if (!msgOn_) return;
+        msgOn_ = NoMsg;
+        KillTimer(view_, T_MSG);
+        if (tell) PostMessageW(msgFrom_, link_::WM_GONE, msg_.id, 0);
+        relayout();
+    }
+    void handDrop() {                        // кружок готов: с этого места его подхватывает оболочка
+        const Rect r = shape();
+        const ColorF& b = theme::bg;
+        const UINT32 rgb = (UINT32)std::lround(b.r * 255) << 16 | (UINT32)std::lround(b.g * 255) << 8 | (UINT32)std::lround(b.b * 255);
+        const int x = px_ + (int)std::lround((r.left + r.right) / 2 * scale_), y = py_ + (int)std::lround((r.top + r.bottom) / 2 * scale_);
+        PostMessageW(msgFrom_, link_::WM_DROP, (WPARAM)std::lround(height(r) * scale_) << 32 | rgb, (LPARAM)((ULONGLONG)msg_.id << 32 | (DWORD)MAKELONG(x, y)));
+        msgOn_ = NoMsg;
+        relayout();
+    }
+    void drawMsg(Rect r, float a) {
+        if (!msgIcon_ && msg_.size) msgIcon_ = gfx_.bitmap(msg_.size, msg_.size, msg_.px.data());
+        const float b = smooth(ball_), s = lerp(28, 18, b), cx = lerp(r.left + 30, (r.left + r.right) / 2, b), cy = (r.top + r.bottom) / 2;
+        if (msgIcon_) gfx_.image(msgIcon_.Get(), rectWH(cx - s / 2, cy - s / 2, s, s), 0, a);
+        else gfx_.circle(cx, cy, s * .32f, fade(theme::accent, a));
+        const float t = a * clamp01(1 - ball_ * 2.5f), l = r.left + 56, e = r.left + msgW_ - 20;       // раскладка сразу под конечную ширину, форма её открывает
+        if (t <= .003f) return;
+        const bool two = !msg_.text.empty();
+        const float aw = gfx_.textWidth(msg_.app, 11.5f) + 2, y = two ? cy - 19 : cy - 10;
+        gfx_.text(msg_.title, {l, y, std::max(l, e - aw - 10), y + 20}, 13.5f, fade(theme::text, t), Align::Left, theme::ui, 600);
+        gfx_.text(msg_.app, {e - aw, y, e, y + 20}, 11.5f, fade(theme::dim, t), Align::Right);
+        if (two) gfx_.text(msg_.text, {l, cy + 1, e, cy + 20}, 12.5f, fade(theme::dim, t));
     }
 
     // ---------- кадр ----------
@@ -357,6 +470,9 @@ private:
         mv |= y_.step(dt, .5f, .72f);
         mv |= approach(o_, open_ ? 1.f : 0.f, dt, open_ ? 11.f : 17.f);
         mv |= approach(toastA_, toastOn_ && !open_ ? 1.f : 0.f, dt, 12.f);
+        mv |= approach(msgA_, msgOn_ && !open_ ? 1.f : 0.f, dt, msgOn_ ? 11.f : 20.f);
+        if (msgOn_ || !msgA_) mv |= approach(ball_, msgOn_ == Ball ? 1.f : 0.f, dt, msgOn_ ? 13.f : 1000.f);
+        if (msgOn_ == Ball && w_.v < kPillH + 1.5f && h_.v < kPillH + 1.5f) { ball_ = 1; handDrop(); mv = true; }
         mv |= approach(pageT_, 1.f, dt, 13.f);
         mv |= approach(tabX_, (float)page_, dt, 16.f);
         for (auto& b : blocks_) mv |= b->step(dt);
@@ -418,7 +534,7 @@ private:
         const Rect r = shape();
         const float rad = radius(height(r));
         // Кусочек целиком внутри свёрнутого острова: тень, скругление и рамка не нужны.
-        if (part && !o_ && !toastA_ && contains(r, part->left, part->top) && contains(r, part->right, part->bottom)) {
+        if (part && !o_ && !toastA_ && !msgA_ && contains(r, part->left, part->top) && contains(r, part->right, part->bottom)) {
             gfx_.dc()->Clear(theme::bg);
             drawChips({r.left, r.top, r.right, r.top + kPillH}, 1);
             finish();
@@ -435,11 +551,12 @@ private:
         gfx_.fill(r, rad, theme::bg);
         gfx_.pushClip(r, rad);
         const float pa = smooth((o_ - .25f) / .75f), ca = smooth(1 - o_ * 2.6f);
-        const float ta = ca * smooth(toastA_), chips = ca * smooth(1 - toastA_ * 1.6f);
+        const float ma = ca * smooth(msgA_), rest = ca * smooth(1 - msgA_ * 1.6f), ta = rest * smooth(toastA_), chips = rest * smooth(1 - toastA_ * 1.6f);
         const Rect line{r.left, r.top, r.right, r.top + kPillH};
         if (pa > .003f) drawPanel(pa);
         if (chips > .003f) drawChips(line, chips);
         if (toast_ && ta > .003f) toast_(line, ta);
+        if (ma > .003f) drawMsg(r, ma);
         gfx_.popClip();
         gfx_.stroke(inflate(r, -.5f), rad - .5f, theme::over(.085f));
 
@@ -558,6 +675,7 @@ private:
 
     // ---------- сон ----------
     void rebuildGfx() {
+        msgIcon_.Reset();
         for (auto& b : blocks_) b->releaseGfx();
         if (!gfx_.create(view_, (UINT)std::ceil(kCanvasW * scale_), (UINT)std::ceil(canvasH_ * scale_), !cfg_.gpu)) log(L"не удалось создать графику");
     }
@@ -569,6 +687,8 @@ private:
         if (sleep_) goSleep(); else wake();
     }
     void goSleep() {
+        endMsg(true);
+        msgA_ = ball_ = 0; msgIcon_.Reset();
         for (UINT t : {T_TICK, T_OPEN, T_CLOSE, T_TOAST}) KillTimer(view_, t);
         if (typer_) parked_ = true;          // черновик переживает сон
         dropFocus();
@@ -598,6 +718,7 @@ private:
         ShowWindow(pad_, SW_SHOWNOACTIVATE);
         movePad();
         moving_ = true;
+        backLater(300);
     }
     void checkFullscreen() {
         const HWND f = cfg_.hideFullscreen ? fullscreenOn(mon_) : nullptr;
@@ -672,6 +793,7 @@ private:
         chip_ = nullptr;
         blocks_.clear();
         { std::lock_guard g(qm_); queue_.clear(); }
+        reading_ = false;                     // ответ про фон мог пропасть вместе с очередью
         drag_ = nullptr;
         for (size_t i = cfg_.blocks.size(); i-- > 0;)  // одно имя - один блок
             if (std::find(cfg_.blocks.begin(), cfg_.blocks.begin() + i, cfg_.blocks[i]) != cfg_.blocks.begin() + i) cfg_.blocks.erase(cfg_.blocks.begin() + i);
@@ -695,6 +817,7 @@ private:
         buildBlocks();
         if (!sleep_) wake();
         checkFullscreen();
+        watchFront();
     }
 
     // ---------- мышь ----------
@@ -703,6 +826,7 @@ private:
         open_ = on;
         closeDelay_ = 320;
         if (on) {
+            endMsg(true);
             keepOnTop();
             toastOn_ = false;
             KillTimer(view_, T_TOAST);
@@ -751,11 +875,12 @@ private:
         case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
         case WM_SETCURSOR: SetCursor(LoadCursorW(nullptr, IDC_ARROW)); return TRUE;
         case WM_MOUSEMOVE: {
+            if (msgOn_ == Shown) KillTimer(view_, T_MSG);      // читают: ждём, пока мышь уйдёт
             if (!tracking_) {
                 TRACKMOUSEEVENT t{sizeof t, TME_LEAVE, pad_, 0};
                 tracking_ = TrackMouseEvent(&t);
                 KillTimer(view_, T_CLOSE);
-                if (!open_ && cfg_.hover && !video_) SetTimer(view_, T_OPEN, 110, nullptr);
+                if (!open_ && cfg_.hover && !video_ && !msgOn_) SetTimer(view_, T_OPEN, 110, nullptr);
             }
             const auto p = toCanvas(lp);
             if (drag_) { drag_->drag(frac(*drag_, p.x), false); return 0; }
@@ -767,11 +892,20 @@ private:
         case WM_MOUSELEAVE:
             tracking_ = false;
             KillTimer(view_, T_OPEN);
+            if (msgOn_ == Shown) SetTimer(view_, T_MSG, 1500, nullptr);
             eachZone([&](Zone& z) { if (z.over) { z.over = false; animate(); } });
             if (open_ && !drag_) SetTimer(view_, T_CLOSE, closeDelay_, nullptr);
             return 0;
         case WM_LBUTTONDOWN: {
             if (popup_.shown()) { popup_.close(); return 0; }
+            if (msgOn_ == Shown) {               // открыть программу: щелчок был у нас, поэтому право выйти вперёд передаём оболочке
+                DWORD pid = 0;
+                GetWindowThreadProcessId(msgFrom_, &pid);
+                AllowSetForegroundWindow(pid);
+                PostMessageW(msgFrom_, link_::WM_OPEN, msg_.id, 0);
+                endMsg(false);
+                return 0;
+            }
             if (!open_) { KillTimer(view_, T_OPEN); setOpen(true); return 0; }
             const auto p = toCanvas(lp);
             if (Zone* z = zoneAt(p)) {
@@ -932,6 +1066,7 @@ private:
         size.side = std::to_wstring(cfg_.scale) + L"%";
         m.rows.push_back(play); m.rows.push_back(tabs); m.rows.push_back(size);
         themeRows(m);
+        m.rows.push_back({L"Цвет под окно", cfg_.adapt, [this] { cfg_.adapt = !cfg_.adapt; setAdapt(); }});
         for (auto& b : blocks_) b->menuRows(m.rows);
         if (const auto v = monitors(); v.size() > 1) {
             for (size_t i = 0; i < v.size() && i < 3; ++i)
@@ -947,7 +1082,8 @@ private:
 
     // ---------- тема ----------
     void applyTheme(bool smooth) {
-        theme::set(theme::resolve(cfg_.theme, cfg_.custom), smooth && !sleep_ && gfx_.ready());
+        const theme::Palette own = theme::resolve(cfg_.theme, cfg_.custom);
+        theme::set(tinted_ && cfg_.adapt ? theme::merged(own, back_) : own, smooth && !sleep_ && gfx_.ready());
         moving_ = true;
     }
     void themeRows(Menu& m) {
@@ -1031,6 +1167,8 @@ private:
                 if (!menu_ && !pinned_ && !focus_ && !(typer_ && !parked_) && WindowFromPoint(p) != pad_) setOpen(false);
             }
             else if (wp == T_TOAST) { toastOn_ = false; relayout(); }
+            else if (wp == T_BACK) readBack();
+            else if (wp == T_MSG) { if (msgOn_ == Shown) { msgOn_ = Ball; relayout(); } }
             else if (wp == T_CHECK1 || wp == T_CHECK2 || wp == T_CHECK3) checkFullscreen();
 #ifdef LITT_LAB
             else if (wp >= T_DIAG && wp < T_DIAG + 3) zlog(L"через %d мс", wp == T_DIAG ? 50 : wp == T_DIAG + 1 ? 150 : 400);
@@ -1051,6 +1189,7 @@ private:
             mark(wp ? L"раскрыть" : L"закрыть");
 #endif
             pinned_ = wp != 0; setOpen(pinned_); if (wp) setPage(wp - 1); return 0;
+        case WM_COPYDATA: return takeMsg((HWND)wp, (const COPYDATASTRUCT*)lp);
         case WM_SHOWUP: setSleep(S_HIDDEN, false); return 0;
         case WM_DISPLAYCHANGE: case WM_DPICHANGED:
             if (!sleep_) { goSleep(); wake(); } else pickMonitor();
@@ -1090,6 +1229,8 @@ private:
         for (int i = 0; i < 3; ++i) SetTimer(self_->view_, T_DIAG + i, i == 0 ? 50 : i == 1 ? 150 : 400, nullptr);
 #endif
         self_->checkSoon();
+        self_->watchFront();
+        self_->backLater(120);
     }
 #ifdef LITT_LAB
     // Диагностика пробной копии: что лежит выше острова прямо сейчас.
@@ -1148,9 +1289,13 @@ int App::run(HINSTANCE inst, bool logOn) {
     WTSRegisterSessionNotification(view_, NOTIFY_FOR_THIS_SESSION);
     tray(NIM_ADD);
     checkFullscreen();
+    watchFront();
+    backLater(300);
     // Общий файл темы меняет оболочка: ловим событие папки, опроса нет.
     theme::watch([this] { post([this] { if (cfg_.theme == L"auto") applyTheme(true); }); });
 
+    // Когда открывается тяжёлая программа, поток видеодрайвера стоял в общей очереди и кадр занимал 70 мс вместо 7. В покое остров спит.
+    SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
     bool wasMoving = false;
     MSG msg;
     while (!quit_) {
@@ -1194,6 +1339,22 @@ int App::run(HINSTANCE inst, bool logOn) {
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
     CreateMutexW(nullptr, TRUE, LITT_NAME(L"LittSingle"));
+#ifdef LITT_LAB
+    if (wcsstr(cmd, L"--back")) {            // что остров прочитал бы сейчас на каждом мониторе: только итог, без картинки
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        FILE* f = nullptr;
+        _wfopen_s(&f, (exeDir() + L"\\back.txt").c_str(), L"w");
+        if (f) EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR m, HDC, LPRECT r, LPARAM p) -> BOOL {
+            LARGE_INTEGER a, b, q; QueryPerformanceFrequency(&q); QueryPerformanceCounter(&a);
+            const auto l = backdrop::read(m, (r->left + r->right) / 2, r->top + 25, 1.15f);
+            QueryPerformanceCounter(&b);
+            fwprintf((FILE*)p, L"%d,%d: %d %06x %.1f ms\n", r->left, r->top, (int)l.got, l.color, (b.QuadPart - a.QuadPart) * 1000.0 / q.QuadPart);
+            return TRUE;
+        }, (LPARAM)f);
+        if (f) fclose(f);
+        return 0;
+    }
+#endif
     const bool quit = wcsstr(cmd, L"--quit") != nullptr;
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         if (HWND h = FindWindowW(kClass, nullptr)) PostMessageW(h, quit ? WM_CLOSE : WM_SHOWUP, 0, 0);

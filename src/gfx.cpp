@@ -97,6 +97,34 @@ HRESULT Gfx::end() {
 #ifdef LITT_LAB
     LARGE_INTEGER a, b, f; QueryPerformanceCounter(&a); QueryPerformanceFrequency(&f);
 #endif
+#ifdef LITT_LAB
+    static const std::wstring shots = [] { wchar_t v[MAX_PATH] = L""; GetEnvironmentVariableW(L"LITT_SHOTS", v, MAX_PATH); return std::wstring(v); }();
+    if (!shots.empty() && !part_) {              // каждый кадр в файл: ширина, высота, BGRA
+        static int n = 0;
+        ComPtr<ID3D11Texture2D> back, copy;
+        ComPtr<ID3D11DeviceContext> ctx;
+        D3D11_TEXTURE2D_DESC d{};
+        D3D11_MAPPED_SUBRESOURCE m{};
+        d3d_->GetImmediateContext(&ctx);
+        if (SUCCEEDED(swap_->GetBuffer(0, IID_PPV_ARGS(&back)))) {
+            back->GetDesc(&d);
+            d.Usage = D3D11_USAGE_STAGING; d.BindFlags = d.MiscFlags = 0; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            FILE* f = nullptr;
+            if (SUCCEEDED(d3d_->CreateTexture2D(&d, nullptr, &copy))) {
+                ctx->CopyResource(copy.Get(), back.Get());
+                if (SUCCEEDED(ctx->Map(copy.Get(), 0, D3D11_MAP_READ, 0, &m))) {
+                    const UINT32 z[] = {d.Width, d.Height, GetTickCount()};
+                    if (!_wfopen_s(&f, (shots + L"\\" + std::to_wstring(n++) + L".raw").c_str(), L"wb") && f) {
+                        fwrite(z, 12, 1, f);
+                        for (UINT y = 0; y < d.Height; ++y) fwrite((BYTE*)m.pData + y * m.RowPitch, 4, d.Width, f);
+                        fclose(f);
+                    }
+                    ctx->Unmap(copy.Get(), 0);
+                }
+            }
+        }
+    }
+#endif
     if (!part_) ++full_;
     DXGI_PRESENT_PARAMETERS pp{1, &dirty_, nullptr, nullptr};
     hr = part_ ? swap_->Present1(1, 0, &pp) : swap_->Present(1, 0);
