@@ -25,7 +25,7 @@ constexpr float kPageH = 320, kSplit = 10;                          // пото�
 constexpr float kCanvasW = 480, kMargin = 26;                       // поле холста под тень и отскок
 constexpr UINT WM_POST = WM_APP + 1, WM_TRAY = WM_APP + 2, WM_BAR = WM_APP + 3, WM_SHOWUP = WM_APP + 4,
                WM_PIN = WM_APP + 5;                                // для проверок: держать раскрытым без мыши
-enum { T_TICK = 1, T_OPEN, T_CLOSE, T_TOAST, T_CHECK1, T_CHECK2, T_CHECK3, T_MSG, T_BACK, T_DIAG };
+enum { T_TICK = 1, T_OPEN, T_CLOSE, T_TOAST, T_CHECK1, T_CHECK2, T_CHECK3, T_MSG, T_BACK, T_BACK2, T_DIAG };
 enum : unsigned { S_FULLSCREEN = 1, S_HIDDEN = 2, S_DISPLAY = 4, S_LOCKED = 8 };
 const wchar_t* kClass = LITT_NAME(L"LittView");
 const wchar_t* kPadClass = LITT_NAME(L"LittPad");
@@ -371,6 +371,8 @@ private:
     UINT32 back_ = 0;
     ULONGLONG backAt_ = 0;
     void backLater(UINT ms) { if (cfg_.adapt && !sleep_) SetTimer(view_, T_BACK, ms, nullptr); }
+    // Окно сменилось: первый взгляд быстрый, но может застать на экране ещё прошлое окно. Второй, когда новое уже дорисовано, поправит.
+    void backTwice(UINT ms) { backLater(ms); if (cfg_.adapt && !sleep_) SetTimer(view_, T_BACK2, ms + 700, nullptr); }
     void watchFront() {                      // разворачивание видно только по движению окна: слушаем поток активного
         const HWND f = cfg_.adapt ? GetForegroundWindow() : nullptr;
         DWORD pid = 0;
@@ -385,7 +387,7 @@ private:
             if (e == EVENT_OBJECT_NAMECHANGE) {          // другая вкладка браузера; бегущий заголовок чаще раза в три секунды читать не заставит
                 const ULONGLONG gone = GetTickCount64() - self_->backAt_;
                 if (self_->zoomed_) self_->backLater(gone < 3000 ? (UINT)(3100 - gone) : 500);
-            } else if (const bool z = IsZoomed(h) && !IsIconic(h); z != self_->zoomed_) { self_->zoomed_ = z; self_->backLater(z ? 380 : 30); }
+            } else if (const bool z = IsZoomed(h) && !IsIconic(h); z != self_->zoomed_) { self_->zoomed_ = z; self_->backTwice(z ? 380 : 30); }
         }, pid, tid, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
     }
     void readBack() {
@@ -413,7 +415,7 @@ private:
         cfg_.save();
         watchFront();
         if (cfg_.adapt) { readBack(); return; }
-        KillTimer(view_, T_BACK);
+        KillTimer(view_, T_BACK); KillTimer(view_, T_BACK2);
         tinted_ = false; backOf_ = nullptr;
         applyTheme(true);
     }
@@ -721,7 +723,7 @@ private:
         ShowWindow(pad_, SW_SHOWNOACTIVATE);
         movePad();
         moving_ = true;
-        backLater(300);
+        backTwice(300);
     }
     void checkFullscreen() {
         const HWND f = cfg_.hideFullscreen ? fullscreenOn(mon_) : nullptr;
@@ -1190,7 +1192,7 @@ private:
                 if (!menu_ && !pinned_ && !focus_ && !(typer_ && !parked_) && WindowFromPoint(p) != pad_) setOpen(false);
             }
             else if (wp == T_TOAST) { toastOn_ = false; relayout(); }
-            else if (wp == T_BACK) readBack();
+            else if (wp == T_BACK || wp == T_BACK2) readBack();
             else if (wp == T_MSG) { if (msgOn_ == Shown) { msgOn_ = Ball; relayout(); } }
             else if (wp == T_CHECK1 || wp == T_CHECK2 || wp == T_CHECK3) checkFullscreen();
 #ifdef LITT_LAB
@@ -1268,7 +1270,7 @@ private:
 #endif
         self_->checkSoon();
         self_->watchFront();
-        self_->backLater(120);
+        self_->backTwice(120);
     }
 #ifdef LITT_LAB
     // Диагностика пробной копии: что лежит выше острова прямо сейчас.
@@ -1328,7 +1330,7 @@ int App::run(HINSTANCE inst, bool logOn) {
     tray(NIM_ADD);
     checkFullscreen();
     watchFront();
-    backLater(300);
+    backTwice(300);
     // Общий файл темы меняет оболочка: ловим событие папки, опроса нет.
     theme::watch([this] { post([this] { if (cfg_.theme == L"auto") applyTheme(true); }); });
 

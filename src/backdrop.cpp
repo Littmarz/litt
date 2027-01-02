@@ -34,7 +34,10 @@ static bool middle(const std::vector<UINT32>& v, UINT32& out) {
 Look read(HMONITOR mon, int x, int y, float k) {
     Look r;
 #ifdef LITT_LAB
-    if (wchar_t v[16]; GetEnvironmentVariableW(L"LITT_BACK", v, 16)) { r.got = Got::Ok; r.window = GetDesktopWindow(); r.color = wcstoul(v, nullptr, 16); return r; }     // на невидимом столе снимать нечего
+    if (wchar_t v[16]; GetEnvironmentVariableW(L"LITT_BACK", v, 16)) { r.got = Got::Ok; r.window = GetDesktopWindow(); 
+        static int seen = 0;                            // «прошлое,новое»: первый взгляд застаёт ещё прошлое окно
+        const wchar_t* next = wcschr(v, L',');
+        r.color = wcstoul(next && seen++ ? next + 1 : v, nullptr, 16); return r; }     // на невидимом столе снимать нечего
 #endif
     r.window = maximized(mon);
     if (!r.window) return r;
